@@ -25,6 +25,18 @@ final class EdgeControlEngine: ObservableObject {
             }
         }
     }
+    private lazy var brightnessPacer = CoalescedLevelPacer(flushInterval: 1.0 / 120.0, minDelta: 0.001) { [weak self] delta in
+        guard let self else { return }
+        DispatchQueue.main.async {
+            self.onAdjust(.left, delta)
+        }
+    }
+    private lazy var keyboardPacer = CoalescedLevelPacer(flushInterval: 1.0 / 120.0, minDelta: 0.001) { [weak self] delta in
+        guard let self else { return }
+        DispatchQueue.main.async {
+            self.onAdjust(.top, delta)
+        }
+    }
     var currentVolumeLevel: (() -> Double?)?
     private var classifier: EdgeZoneClassifier
     private var activeDevice: Int?
@@ -129,9 +141,14 @@ final class EdgeControlEngine: ObservableObject {
                                 self?.volumeHaptics.emit(.zoneSwitch)
                             }
                         }
-                        if result.zone == .right {
+                        switch result.zone {
+                        case .right:
                             self?.volumePacer.enqueue(delta: result.delta)
-                        } else {
+                        case .left:
+                            self?.brightnessPacer.enqueue(delta: result.delta)
+                        case .top:
+                            self?.keyboardPacer.enqueue(delta: result.delta)
+                        default:
                             self?.onAdjust(result.zone, result.delta)
                         }
                     } else {
@@ -181,9 +198,14 @@ final class EdgeControlEngine: ObservableObject {
         let settings = config[zone]
         let delta = points / 1400 * settings.sensitivity * (settings.inverted ? -1 : 1)
         if delta != 0 {
-            if zone == .right {
+            switch zone {
+            case .right:
                 volumePacer.enqueue(delta: delta)
-            } else {
+            case .left:
+                brightnessPacer.enqueue(delta: delta)
+            case .top:
+                keyboardPacer.enqueue(delta: delta)
+            default:
                 onAdjust(zone, delta)
             }
         }

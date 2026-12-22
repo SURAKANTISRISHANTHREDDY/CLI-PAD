@@ -18,7 +18,8 @@ final class CoalescedLevelPacer {
     }
 
     func enqueue(delta: Double) {
-        queue.async {
+        queue.async { [weak self] in
+            guard let self else { return }
             self.pendingDelta += delta
             guard !self.flushScheduled else { return }
             self.flushScheduled = true

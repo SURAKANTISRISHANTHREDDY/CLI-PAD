@@ -206,6 +206,71 @@ struct MenuPopoverView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 2)
 
+            Toggle("Pause in \(state.currentAppName ?? "Current App")", isOn: Binding(
+                get: { state.currentAppPaused },
+                set: { _ in state.togglePauseCurrentApp() }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 13))
+            .disabled(state.apps.lastExternalBundleID == nil)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+
+            Divider().padding(.vertical, 4).padding(.horizontal, 12)
+
+            ForEach(EdgeZone.allCases.filter { $0 != .bottom }, id: \.self) { zone in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(zone.controlName)
+                            .font(.system(size: 12))
+                        Spacer()
+                        Text("\(Int(((state.levels[zone] ?? 0) * 100).rounded()))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { state.levels[zone] ?? 0 },
+                            set: { state.setLevel(zone, $0) }
+                        ),
+                        in: 0...1
+                    )
+                    .controlSize(.small)
+                    .disabled(!state.isAvailable(zone))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+            }
+
+            Divider().padding(.vertical, 4).padding(.horizontal, 12)
+
+            Text("Edge Width")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+
+            ForEach([("Left", EdgeZone.left), ("Right", EdgeZone.right), ("Top", EdgeZone.top), ("Bottom", EdgeZone.bottom)], id: \.0) { title, zone in
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 12))
+                        .frame(width: 44, alignment: .leading)
+                    Slider(
+                        value: Binding(
+                            get: { state.config[zone].width },
+                            set: { state.config[zone].width = min(max($0, 0.03), 0.25) }
+                        ),
+                        in: 0.03...0.25
+                    )
+                    .controlSize(.small)
+                    Text("\(Int((state.config[zone].width * 100).rounded()))%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, alignment: .trailing)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 1)
+            }
+
             Divider().padding(.vertical, 4).padding(.horizontal, 12)
 
             Button {

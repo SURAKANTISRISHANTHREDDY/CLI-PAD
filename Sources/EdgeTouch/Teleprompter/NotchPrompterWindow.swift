@@ -35,6 +35,13 @@ final class NotchPrompterWindowController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.contentView = contentView
         panel = p
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.updateFrame()
+        }
     }
 
     func updateFrame() {
