@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 import EdgeTouchCore
 
@@ -142,7 +143,7 @@ private final class MenuSliderView: NSView {
         valueLabel.alignment = .right
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        super.init(frame: NSRect(x: 0, y: 0, width: 292, height: 24))
+        super.init(frame: NSRect(x: 0, y: 0, width: 268, height: 22))
         autoresizingMask = [.width]
 
         slider.target = self
@@ -158,13 +159,13 @@ private final class MenuSliderView: NSView {
         addSubview(valueLabel)
 
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.widthAnchor.constraint(equalToConstant: 122),
+            titleLabel.widthAnchor.constraint(equalToConstant: 120),
 
             slider.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
             slider.centerYAnchor.constraint(equalTo: centerYAnchor),
-            slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
+            slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
 
             valueLabel.leadingAnchor.constraint(equalTo: slider.trailingAnchor, constant: 8),
             valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -175,6 +176,14 @@ private final class MenuSliderView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func updateValue(_ value: Double) {
+        let clamped = min(max(value, slider.minValue), slider.maxValue)
+        slider.doubleValue = clamped
+        if slider.isEnabled {
+            valueLabel.stringValue = formatter(clamped)
+        }
+    }
 
     @objc private func sliderChanged() {
         let v = slider.doubleValue
@@ -200,6 +209,14 @@ private final class LazySubmenuDelegate: NSObject, NSMenuDelegate {
 final class ClipboardMenuController: NSObject, NSMenuDelegate {
     private let state: AppState
     private var targetApp: NSRunningApplication?
+    private enum MenuTab: Int {
+        case clipboard = 0
+        case trackpad = 1
+    }
+
+    private var activeTab: MenuTab = .clipboard
+    private var liveLevelViews: [EdgeZone: MenuSliderView] = [:]
+    private var levelsCancellable: AnyCancellable?
     private var submenuDelegates: [LazySubmenuDelegate] = []
     private lazy var menu: NSMenu = {
         let m = NSMenu(title: "EdgeTouch")
@@ -233,22 +250,38 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        rebuildMenu(menu)
+    }
+
+    private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         submenuDelegates.removeAll()
 
-        // 1. Native Trackpad submenu at the top (monochrome, condensed).
-        let trackpadItem = makeFolderMenuItem(
-            title: "Trackpad",
-            icon: StatusBarIcons.trackpadIcon()
-        ) { [weak self] sub in
-            self?.populateTrackpad(sub)
-        }
-        menu.addItem(trackpadItem)
+        // 1. Top icon-only tab bar (add more feature icons here as you grow)
+        let tabItem = NSMenuItem()
+        tabItem.view = makeTabBarView(width: 268)
+        menu.addItem(tabItem)
         menu.addItem(.separator())
 
+        // 2. Active tab content rendered directly inside this menu (no side submenu box)
+        switch activeTab {
+        case .clipboard:
+            populateClipboardTab(menu)
+        case .trackpad:
+            populateTrackpad(menu)
+        }
+
+        menu.addItem(.separator())
+
+        // 3. Shared footer (Settings gear + Quit power button)
+        let footerItem = NSMenuItem()
+        footerItem.view = makeFooterView(for: menu)
+        menu.addItem(footerItem)
+    }
+
+    private func populateClipboardTab(_ menu: NSMenu) {
         let titleLimit = max(12, state.config.menuTitleLength)
 
-        // 3. Snippet section
         menu.addItem(sectionHeader("Snippet"))
         let visibleFolders = state.snippetFolders
             .sorted(by: { $0.order < $1.order })
@@ -260,11 +293,27 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             menu.addItem(empty)
         } else {
             let folderIcon = StatusBarIcons.folderIcon()
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.tabStops = [NSTextTab(textAlignment: .right, location: 176)]
+
             for folder in visibleFolders {
                 let enabledSnippets = folder.snippets.filter(\.isEnabled)
-                let label = folder.customShortcut.map { "\(folder.title)   \($0.display)" } ?? folder.title
-                let item = makeFolderMenuItem(title: label, icon: folderIcon) { [weak self] sub in
+                let item = makeFolderMenuItem(title: folder.title, icon: folderIcon) { [weak self] sub in
                     self?.populateSnippets(sub, snippets: enabledSnippets, titleLimit: titleLimit)
+                }
+                if let shortcut = folder.customShortcut?.display {
+                    let attr = NSMutableAttributedString(
+                        string: "\(folder.title)\t",
+                        attributes: [.paragraphStyle: paragraph]
+                    )
+                    attr.append(NSAttributedString(
+                        string: shortcut,
+                        attributes: [
+                            .paragraphStyle: paragraph,
+                            .foregroundColor: NSColor.secondaryLabelColor,
+                        ]
+                    ))
+                    item.attributedTitle = attr
                 }
                 menu.addItem(item)
             }
@@ -272,17 +321,66 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 4. Footer
         let editSnippets = NSMenuItem(title: "Edit Snippets…",
                                       action: #selector(editSnippets), keyEquivalent: "")
         editSnippets.target = self
         menu.addItem(editSnippets)
+    }
 
-        menu.addItem(.separator())
+    private func makeTabBarView(width: CGFloat) -> NSView {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
+        container.autoresizingMask = [.width]
 
-        let footerItem = NSMenuItem()
-        footerItem.view = makeFooterView(for: menu)
-        menu.addItem(footerItem)
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 4
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let trackpadImg = StatusBarIcons.trackpadIcon()
+        trackpadImg.size = NSSize(width: 20, height: 15)
+        let cfg = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let clipboardImg = (NSImage(systemSymbolName: "doc.text", accessibilityDescription: "Snippets")?.withSymbolConfiguration(cfg)) ?? StatusBarIcons.documentIcon()
+        clipboardImg.isTemplate = true
+
+        let tabs: [(tab: MenuTab, image: NSImage, tooltip: String)] = [
+            (.clipboard, clipboardImg, "Clipboard & Snippets"),
+            (.trackpad, trackpadImg, "Trackpad Controls"),
+        ]
+
+        for entry in tabs {
+            let button = NSButton()
+            button.isBordered = false
+            button.bezelStyle = .inline
+            button.setButtonType(.momentaryChange)
+            button.focusRingType = .none
+            button.tag = entry.tab.rawValue
+            button.image = entry.image
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleProportionallyDown
+            button.contentTintColor = (activeTab == entry.tab) ? .labelColor : .secondaryLabelColor
+            button.target = self
+            button.action = #selector(switchTab(_:))
+            stack.addArrangedSubview(button)
+        }
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 3),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -3),
+        ])
+        return container
+    }
+
+    @objc private func switchTab(_ sender: NSButton) {
+        guard let next = MenuTab(rawValue: sender.tag), next != activeTab else { return }
+        activeTab = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rebuildMenu(menu)
+        CATransaction.commit()
     }
 
     // MARK: Trackpad Submenu (monochrome, condensed)
@@ -306,9 +404,10 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        liveLevelViews.removeAll()
         for zone in EdgeZone.allCases where zone != .bottom {
             let item = NSMenuItem()
-            item.view = MenuSliderView(
+            let sliderView = MenuSliderView(
                 title: zone.controlName,
                 value: state.levels[zone] ?? 0,
                 range: 0...1,
@@ -316,8 +415,21 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             ) { [weak self] newValue in
                 self?.state.setLevel(zone, newValue)
             }
+            liveLevelViews[zone] = sliderView
+            item.view = sliderView
             menu.addItem(item)
         }
+
+        levelsCancellable = state.$levels
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] levels in
+                guard let self else { return }
+                for (zone, view) in self.liveLevelViews {
+                    if let val = levels[zone] {
+                        view.updateValue(val)
+                    }
+                }
+            }
 
         menu.addItem(.separator())
         menu.addItem(sectionHeader("Edge Width"))
@@ -454,7 +566,8 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     // MARK: Footer Icon Row
 
     private func makeFooterView(for menu: NSMenu) -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 268, height: 28))
+        container.autoresizingMask = [.width]
 
         let settingsBtn = NSButton()
         settingsBtn.bezelStyle = .inline
@@ -488,10 +601,10 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
             stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             container.heightAnchor.constraint(equalToConstant: 28),
-            settingsBtn.widthAnchor.constraint(equalToConstant: 22),
-            settingsBtn.heightAnchor.constraint(equalToConstant: 22),
-            quitBtn.widthAnchor.constraint(equalToConstant: 22),
-            quitBtn.heightAnchor.constraint(equalToConstant: 22)
+            settingsBtn.widthAnchor.constraint(equalToConstant: 16),
+            settingsBtn.heightAnchor.constraint(equalToConstant: 16),
+            quitBtn.widthAnchor.constraint(equalToConstant: 16),
+            quitBtn.heightAnchor.constraint(equalToConstant: 16)
         ])
 
         return container

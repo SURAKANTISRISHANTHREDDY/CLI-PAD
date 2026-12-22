@@ -179,7 +179,7 @@ final class EdgeControlEngine: ObservableObject {
         })?.0 else { return false }
         let points = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
         let settings = config[zone]
-        let delta = points / 600 * settings.sensitivity * (settings.inverted ? -1 : 1)
+        let delta = points / 1400 * settings.sensitivity * (settings.inverted ? -1 : 1)
         if delta != 0 {
             if zone == .right {
                 volumePacer.enqueue(delta: delta)

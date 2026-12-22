@@ -3,50 +3,96 @@ import AppKit
 import ServiceManagement
 import EdgeTouchCore
 
-enum SettingsTab: String, Hashable {
+enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
     case general, menu, type, exclude, shortcuts, trackpad, about
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .menu: return "Menu"
+        case .type: return "Snippets"
+        case .exclude: return "Exclude"
+        case .shortcuts: return "Shortcuts"
+        case .trackpad: return "Trackpad"
+        case .about: return "About"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .general: return "gearshape"
+        case .menu: return "list.bullet.indent"
+        case .type: return "doc.text"
+        case .exclude: return "nosign"
+        case .shortcuts: return "command"
+        case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .about: return "info.circle"
+        }
+    }
 }
 
 final class SettingsNavigationModel: ObservableObject {
     @Published var selectedTab: SettingsTab = .general
 }
 
-/// Settings window laid out in Clipy's icon-tab style with right-aligned labels and thin dividers.
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var navigation: SettingsNavigationModel
+    @State private var searchText: String = ""
+
+    private var filteredTabs: [SettingsTab] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty ? SettingsTab.allCases : SettingsTab.allCases.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
 
     var body: some View {
-        TabView(selection: $navigation.selectedTab) {
-            GeneralSettingsTab(state: state, permissions: state.permissions)
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-
-            MenuSettingsTab(state: state)
-                .tabItem { Label("Menu", systemImage: "list.bullet.indent") }
-                .tag(SettingsTab.menu)
-
-            TypeSettingsTab(state: state)
-                .tabItem { Label("Type", systemImage: "doc.text") }
-                .tag(SettingsTab.type)
-
-            ExcludeSettingsTab(state: state)
-                .tabItem { Label("Exclude", systemImage: "nosign") }
-                .tag(SettingsTab.exclude)
-
-            ShortcutsSettingsTab(state: state)
-                .tabItem { Label("Shortcuts", systemImage: "command") }
-                .tag(SettingsTab.shortcuts)
-
-            TrackpadSettingsTab(state: state, permissions: state.permissions, engine: state.engine)
-                .tabItem { Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left") }
-                .tag(SettingsTab.trackpad)
-
-            AboutSettingsTab()
-                .tabItem { Label("About", systemImage: "info.circle") }
-                .tag(SettingsTab.about)
+        NavigationSplitView {
+            List(filteredTabs, selection: Binding(
+                get: { navigation.selectedTab },
+                set: { if let tab = $0 { navigation.selectedTab = tab } }
+            )) { tab in
+                HStack(spacing: 10) {
+                    Image(systemName: tab.icon)
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(navigation.selectedTab == tab ? .white : .secondary)
+                        .frame(width: 18, alignment: .center)
+                    Text(tab.title)
+                        .font(.system(size: 13, weight: navigation.selectedTab == tab ? .semibold : .regular))
+                }
+                .padding(.vertical, 3)
+                .tag(tab)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 260)
+            .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
+        } detail: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(navigation.selectedTab.title).font(.title2.weight(.semibold)).padding(.horizontal, 4)
+                    detailContent
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor).opacity(0.6)))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                }
+                .padding(24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 680, idealWidth: 780, minHeight: 580, idealHeight: 700)
+        .frame(minWidth: 820, idealWidth: 900, minHeight: 600, idealHeight: 720)
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch navigation.selectedTab {
+        case .general: GeneralSettingsTab(state: state, permissions: state.permissions)
+        case .menu: MenuSettingsTab(state: state)
+        case .type: TypeSettingsTab(state: state)
+        case .exclude: ExcludeSettingsTab(state: state)
+        case .shortcuts: ShortcutsSettingsTab(state: state)
+        case .trackpad: TrackpadSettingsTab(state: state, permissions: state.permissions, engine: state.engine)
+        case .about: AboutSettingsTab()
+        }
     }
 }
 
@@ -618,23 +664,28 @@ private struct TrackpadSettingsTab: View {
 
 private struct AboutSettingsTab: View {
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.primary)
-            Text("EdgeTouch")
-                .font(.title2.bold())
+        VStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 72, height: 72)
+
+            Text("CLI-PAD")
+                .font(.title2.weight(.bold))
+
             Text("Trackpad edge controls, native clipboard history, and snippet folders for macOS.")
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
+
             Text("Snippet XML import/export schema follows Clipy (MIT License).")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-                .padding(.top, 8)
+                .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
     }
 }
