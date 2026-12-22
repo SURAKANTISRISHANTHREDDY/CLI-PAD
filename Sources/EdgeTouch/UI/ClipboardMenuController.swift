@@ -4,7 +4,7 @@ import EdgeTouchCore
 
 enum StatusBarIcons {
     static func dottedCircle(active: Bool) -> NSImage {
-        let symbolName = active ? "circle.dotted" : "circle.dashed"
+        let symbolName = active ? "circle.fill" : "circle"
         if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: "EdgeTouch") {
             let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
             let configured = sym.withSymbolConfiguration(config) ?? sym
@@ -75,46 +75,6 @@ enum StatusBarIcons {
         return copy
     }
 
-    static func icon(for item: ClipItem, imagesDirectory: URL) -> NSImage? {
-        switch item.kind {
-        case .image:
-            guard let name = item.imageFile else {
-                return NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-            }
-            let url = imagesDirectory.appendingPathComponent(name)
-            guard let src = NSImage(contentsOf: url) else {
-                return NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-            }
-            let target = NSSize(width: 16, height: 16)
-            return NSImage(size: target, flipped: false) { rect in
-                NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).addClip()
-                let srcSize = src.size
-                guard srcSize.width > 0 && srcSize.height > 0 else { return false }
-                let scale = max(rect.width / srcSize.width, rect.height / srcSize.height)
-                let drawSize = NSSize(width: srcSize.width * scale, height: srcSize.height * scale)
-                let drawOrigin = NSPoint(x: rect.midX - drawSize.width / 2,
-                                         y: rect.midY - drawSize.height / 2)
-                src.draw(in: NSRect(origin: drawOrigin, size: drawSize))
-                return true
-            }
-        case .file:
-            let firstPath = item.text.split(separator: "\n").first.map(String.init) ?? ""
-            let icon = NSWorkspace.shared.icon(forFile: firstPath)
-            let copy = (icon.copy() as? NSImage) ?? icon
-            copy.size = NSSize(width: 16, height: 16)
-            return copy
-        case .url:
-            let img = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-            img?.isTemplate = true
-            return img
-        case .command:
-            let img = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-            img?.isTemplate = true
-            return img
-        case .text:
-            return documentIcon()
-        }
-    }
 }
 
 /// Strictly monochrome slider cell for native NSMenu rows (no accent blue).
@@ -286,41 +246,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         menu.addItem(trackpadItem)
         menu.addItem(.separator())
 
-        // 2. History section
-        menu.addItem(sectionHeader("History"))
-        let pinned = state.history.filter(\.isPinned)
-        let unpinned = state.history.filter { !$0.isPinned }
-        let itemsPerFolder = max(1, state.config.menuItemsPerFolder)
-        let folderCount = max(1, state.config.menuFolderCount)
         let titleLimit = max(12, state.config.menuTitleLength)
-
-        if !pinned.isEmpty {
-            let folderItem = makeFolderMenuItem(title: "Pinned (\(pinned.count))") { [weak self] sub in
-                self?.populateHistory(sub, items: pinned, startNumber: 1, titleLimit: titleLimit)
-            }
-            menu.addItem(folderItem)
-        }
-
-        if unpinned.isEmpty && pinned.isEmpty {
-            let empty = NSMenuItem(title: "No history yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else if !unpinned.isEmpty {
-            let folderIcon = StatusBarIcons.folderIcon()
-            for idx in 0..<folderCount {
-                let start = idx * itemsPerFolder
-                guard start < unpinned.count else { break }
-                let end = min(start + itemsPerFolder, unpinned.count)
-                let slice = Array(unpinned[start..<end])
-                let label = "\(start + 1) - \(end)"
-                let item = makeFolderMenuItem(title: label, icon: folderIcon) { [weak self] sub in
-                    self?.populateHistory(sub, items: slice, startNumber: start + 1, titleLimit: titleLimit)
-                }
-                menu.addItem(item)
-            }
-        }
-
-        menu.addItem(.separator())
 
         // 3. Snippet section
         menu.addItem(sectionHeader("Snippet"))
@@ -347,40 +273,16 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         // 4. Footer
-        let pauseItem = NSMenuItem(title: "Pause Clipboard Recording",
-                                   action: #selector(toggleRecording), keyEquivalent: "")
-        pauseItem.target = self
-        pauseItem.state = state.config.recordingEnabled ? .off : .on
-        menu.addItem(pauseItem)
-
-        let clearItem = NSMenuItem(title: "Clear History",
-                                   action: #selector(clearHistory), keyEquivalent: "")
-        clearItem.target = self
-        clearItem.isEnabled = !unpinned.isEmpty
-        menu.addItem(clearItem)
-
-        let managerItem = NSMenuItem(title: "Clipboard Manager…",
-                                     action: #selector(openClipboardManager), keyEquivalent: "")
-        managerItem.target = self
-        menu.addItem(managerItem)
-
         let editSnippets = NSMenuItem(title: "Edit Snippets…",
                                       action: #selector(editSnippets), keyEquivalent: "")
         editSnippets.target = self
         menu.addItem(editSnippets)
 
-        let settings = NSMenuItem(title: "Settings…",
-                                  action: #selector(openSettings), keyEquivalent: ",")
-        settings.keyEquivalentModifierMask = [.command]
-        settings.target = self
-        menu.addItem(settings)
-
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q")
-        quit.keyEquivalentModifierMask = [.command]
-        quit.target = self
-        menu.addItem(quit)
+        let footerItem = NSMenuItem()
+        footerItem.view = makeFooterView(for: menu)
+        menu.addItem(footerItem)
     }
 
     // MARK: Trackpad Submenu (monochrome, condensed)
@@ -468,23 +370,6 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         return item
     }
 
-    private func populateHistory(_ menu: NSMenu, items: [ClipItem],
-                                 startNumber: Int, titleLimit: Int) {
-        let imagesDir = state.imagesDirectory
-        for (offset, clip) in items.enumerated() {
-            let number = startNumber + offset
-            let preview = truncatedTitle(clip.text, limit: titleLimit)
-            let item = NSMenuItem(title: "\(number). \(preview)",
-                                  action: #selector(selectHistoryItem(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.representedObject = clip
-            item.image = StatusBarIcons.icon(for: clip, imagesDirectory: imagesDir)
-            item.toolTip = String(clip.text.prefix(2000))
-            menu.addItem(item)
-        }
-    }
-
     private func populateSnippets(_ menu: NSMenu, snippets: [Snippet], titleLimit: Int) {
         let docIcon = StatusBarIcons.documentIcon()
         for (offset, snippet) in snippets.enumerated() {
@@ -531,36 +416,9 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         state.openTrackpadSettings()
     }
 
-    @objc private func selectHistoryItem(_ sender: NSMenuItem) {
-        guard let item = sender.representedObject as? ClipItem else { return }
-        state.use(item, target: targetApp)
-    }
-
     @objc private func selectSnippet(_ sender: NSMenuItem) {
         guard let snippet = sender.representedObject as? Snippet else { return }
         state.use(snippet, target: targetApp)
-    }
-
-    @objc private func toggleRecording() {
-        state.config.recordingEnabled.toggle()
-    }
-
-    @objc private func clearHistory() {
-        if state.config.confirmClearHistory {
-            let alert = NSAlert()
-            alert.messageText = "Clear unpinned clipboard history?"
-            alert.informativeText = "Pinned items will be kept. This cannot be undone."
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Clear History")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
-        state.clearHistory(keepPinned: true)
-    }
-
-    @objc private func openClipboardManager() {
-        state.openClipboardManager()
     }
 
     @objc private func editSnippets() {
@@ -573,5 +431,60 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
+    }
+    // MARK: Footer Icon Row
+
+    private func makeFooterView(for menu: NSMenu) -> NSView {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 28))
+
+        let settingsBtn = NSButton()
+        settingsBtn.bezelStyle = .inline
+        settingsBtn.isBordered = false
+        settingsBtn.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
+        settingsBtn.imagePosition = .imageOnly
+        settingsBtn.toolTip = "Settings (⌘,)"
+        settingsBtn.target = self
+        settingsBtn.action = #selector(footerOpenSettings(_:))
+        settingsBtn.contentTintColor = .secondaryLabelColor
+        settingsBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let quitBtn = NSButton()
+        quitBtn.bezelStyle = .inline
+        quitBtn.isBordered = false
+        quitBtn.image = NSImage(systemSymbolName: "power", accessibilityDescription: "Quit")
+        quitBtn.imagePosition = .imageOnly
+        quitBtn.toolTip = "Quit (⌘Q)"
+        quitBtn.target = self
+        quitBtn.action = #selector(footerQuitApp(_:))
+        quitBtn.contentTintColor = .secondaryLabelColor
+        quitBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [settingsBtn, quitBtn])
+        stack.orientation = .horizontal
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            container.heightAnchor.constraint(equalToConstant: 28),
+            settingsBtn.widthAnchor.constraint(equalToConstant: 22),
+            settingsBtn.heightAnchor.constraint(equalToConstant: 22),
+            quitBtn.widthAnchor.constraint(equalToConstant: 22),
+            quitBtn.heightAnchor.constraint(equalToConstant: 22)
+        ])
+
+        return container
+    }
+
+    @objc private func footerOpenSettings(_ sender: NSButton) {
+        sender.enclosingMenuItem?.menu?.cancelTracking()
+        openSettings()
+    }
+
+    @objc private func footerQuitApp(_ sender: NSButton) {
+        sender.enclosingMenuItem?.menu?.cancelTracking()
+        quitApp()
     }
 }

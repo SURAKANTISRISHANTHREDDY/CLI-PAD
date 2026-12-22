@@ -2,7 +2,6 @@ import AppKit
 import EdgeTouchCore
 
 enum Payload {
-    case item(ClipItem, images: URL)
     case snippet(ExpandedSnippet)
 }
 
@@ -38,22 +37,7 @@ final class PasteInjector {
         switch payload {
         case .snippet(let s):
             board.setString(s.text, forType: .string)
-        case .item(let item, let images):
-            switch item.kind {
-            case .file:
-                let urls = item.text.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
-                board.writeObjects(urls as [NSURL])
-            case .image:
-                if let name = item.imageFile,
-                   let data = try? Data(contentsOf: images.appendingPathComponent(name)) {
-                    board.setData(data, forType: .png)
-                }
-            case .text, .command, .url:
-                board.setString(item.text, forType: .string)
-            }
         }
-        board.addTypes([.edgeTouchInternal], owner: nil)
-        board.setData(Data(), forType: .edgeTouchInternal)
     }
 
     /// A hot key is usually still held down; wait so it doesn't alter ⌘V.

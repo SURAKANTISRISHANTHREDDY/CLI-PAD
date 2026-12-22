@@ -7,29 +7,23 @@ final class AppState: ObservableObject {
     @Published var config: AppConfig {
         didSet { if config != oldValue { configStore.save(config); applyConfig() } }
     }
-    @Published private(set) var history: [ClipItem] = []
     @Published private(set) var snippetFolders: [SnippetFolder] = []
     @Published private(set) var snippets: [Snippet] = []
     @Published var levels: [EdgeZone: Double] = [:]
     @Published private(set) var hotkeyProblems: [String] = []
     @Published private(set) var hotkeyStatuses: [String: String] = [:]
 
-    var openPicker: () -> Void = {}
     var openSettings: () -> Void = {}
     var openTrackpadSettings: () -> Void = {}
     var openSnippetEditor: () -> Void = {}
-    var openClipboardManager: () -> Void = {}
     var openFolderMenu: (SnippetFolder) -> Void = { _ in }
     var closePopover: () -> Void = {}
-    var imagesDirectory: URL { clipboard.imagesDirectory }
 
     let permissions = PermissionsManager()
     let apps = AppExclusionManager()
     let engine: EdgeControlEngine
     private let configStore = ConfigStore()
-    private let clipboard: ClipboardStore
     private let snippetStore: SnippetCommandStore
-    private let monitor: ClipboardMonitor
     private let hotkeys = HotkeyManager()
     private let paster = PasteInjector()
     private let hud = EdgeHUDController()
@@ -43,17 +37,12 @@ final class AppState: ObservableObject {
     init() {
         let loaded = configStore.load()
         config = loaded
-        clipboard = ClipboardStore(directory: configStore.directory,
-                                   maxItems: loaded.maxItems, retentionDays: loaded.retentionDays)
         snippetStore = SnippetCommandStore(directory: configStore.directory)
-        monitor = ClipboardMonitor(store: clipboard)
         engine = EdgeControlEngine(config: loaded)
     }
 
     func start() {
-        clipboard.prune()
         publishStores()
-        monitor.onChange = { [weak self] in self?.publishStores() }
         engine.onAdjust = { [weak self] zone, delta in self?.adjust(zone, by: delta) }
         apps.onChange = { [weak self] in self?.applyEngineConfig() }
         applyConfig()
@@ -73,7 +62,6 @@ final class AppState: ObservableObject {
 
     func stop() {
         engine.stop()
-        monitor.stop()
     }
 
     private func applyEngineConfig() {
@@ -86,10 +74,6 @@ final class AppState: ObservableObject {
 
     private func applyConfig() {
         applyEngineConfig()
-        clipboard.maxItems = config.maxItems
-        clipboard.retentionDays = config.retentionDays
-        monitor.config = config
-        config.recordingEnabled ? monitor.start() : monitor.stop()
         registerHotkeys()
     }
 
@@ -134,19 +118,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: Clipboard & snippets
+    // MARK: Snippets
 
     private func publishStores() {
-        history = clipboard.items
         snippetFolders = snippetStore.folders
         snippets = snippetStore.snippets
     }
 
-    func searchHistory(_ q: String) -> [ClipItem] { clipboard.search(q) }
     func searchSnippets(_ q: String) -> [Snippet] { snippetStore.search(q) }
-    func togglePin(_ item: ClipItem) { clipboard.togglePin(item.id); publishStores() }
-    func delete(_ item: ClipItem) { clipboard.delete(item.id); publishStores() }
-    func clearHistory(keepPinned: Bool) { clipboard.clear(keepPinned: keepPinned); publishStores() }
 
     func save(_ snippet: Snippet, in folderID: UUID? = nil) {
         snippetStore.upsert(snippet, in: folderID)
@@ -223,39 +202,17 @@ final class AppState: ObservableObject {
         try data.write(to: url, options: .atomic)
     }
 
-    @discardableResult
-    func saveAsSnippet(_ item: ClipItem, in folderID: UUID? = nil) -> Snippet {
-        let firstLine = item.text.split(separator: "\n").first.map { String($0.prefix(40)) } ?? ""
-        let title = firstLine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Snippet" : firstLine
-        let snippet = Snippet(folderID: folderID, title: title, body: item.text)
-        save(snippet, in: folderID)
-        return snippet
-    }
-
-    func copyOnly(_ item: ClipItem) {
-        paster.deliver(.item(item, images: clipboard.imagesDirectory),
-                       mode: .copyOnly, target: nil)
-    }
-
-    func use(_ item: ClipItem, target: NSRunningApplication?) {
-        paster.deliver(.item(item, images: clipboard.imagesDirectory),
-                       mode: config.retrievalMode, target: target)
-    }
-
     func use(_ snippet: Snippet, target: NSRunningApplication?) {
         let current = NSPasteboard.general.string(forType: .string) ?? ""
         let expanded = Placeholders.expand(snippet.body, clipboard: current)
         paster.deliver(.snippet(expanded), mode: config.retrievalMode, target: target)
     }
 
-    /// Slots 1...9: pinned commands first, then pinned history.
+    /// Slots 1...9: pinned snippets.
     private func useSlot(_ index: Int) {
         let target = apps.lastExternalApp
         let commands = snippets.filter(\.isPinned)
-        if index < commands.count { return use(commands[index], target: target) }
-        let pinned = history.filter(\.isPinned)
-        let j = index - commands.count
-        if j < pinned.count { use(pinned[j], target: target) }
+        if index < commands.count { use(commands[index], target: target) }
     }
 
     // MARK: Hotkeys
@@ -283,7 +240,6 @@ final class AppState: ObservableObject {
             }
         }
 
-        add(config.pickerHotkey, statusKey: "picker", "Quick Picker") { [weak self] in self?.openPicker() }
         add(config.pauseHotkey, statusKey: "pause", "Pause Edge Controls") { [weak self] in
             self?.config.edgeControlsEnabled.toggle()
         }

@@ -1,11 +1,13 @@
-import SwiftUI
+import AppKit
 
 @main
-struct EdgeTouchApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-
-    // The real Settings window is owned by AppDelegate; SwiftUI just needs one scene.
-    var body: some Scene {
-        Settings { EmptyView() }
+enum EdgeTouchMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
     }
 }

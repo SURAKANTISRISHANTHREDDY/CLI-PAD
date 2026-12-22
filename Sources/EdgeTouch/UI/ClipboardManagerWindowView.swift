@@ -4,14 +4,12 @@ import UniformTypeIdentifiers
 import EdgeTouchCore
 
 enum ManagerSelection: Equatable {
-    case historyGroup
-    case historyItem(UUID)
     case snippetFolder(UUID)
     case snippet(UUID)
 }
 
 final class ClipboardManagerModel: ObservableObject {
-    @Published var selection: ManagerSelection? = .historyGroup
+    @Published var selection: ManagerSelection? = nil
 }
 
 /// Unified window combining Clipboard History and Snippet Folders in a single Clipy-style layout.
@@ -19,32 +17,16 @@ struct ClipboardManagerWindowView: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: ClipboardManagerModel
 
-    @State private var historyExpanded = true
-    @State private var pinnedExpanded = true
-    @State private var expandedRanges: Set<Int> = [0]
     @State private var expandedFolders: Set<UUID> = []
     @State private var renamingFolderID: UUID?
     @State private var renameDraft = ""
     @State private var statusMessage = ""
     @State private var statusIsError = false
-    @State private var confirmClearPresented = false
     @State private var dragPayload: String?
     @State private var dropTargetFolderID: UUID?
 
     private var sortedFolders: [SnippetFolder] {
         state.snippetFolders.sorted(by: { $0.order < $1.order })
-    }
-
-    private var pinnedHistory: [ClipItem] {
-        state.history.filter(\.isPinned)
-    }
-
-    private var unpinnedHistory: [ClipItem] {
-        state.history.filter { !$0.isPinned }
-    }
-
-    private var rangeSize: Int {
-        max(5, state.config.menuItemsPerFolder)
     }
 
     private var selectedFolder: SnippetFolder? {
@@ -66,15 +48,10 @@ struct ClipboardManagerWindowView: View {
         return nil
     }
 
-    private var selectedHistoryItem: ClipItem? {
-        guard case .historyItem(let id) = model.selection else { return nil }
-        return state.history.first(where: { $0.id == id })
-    }
-
     private var canAddSnippet: Bool { selectedFolder != nil }
     private var canDelete: Bool {
         switch model.selection {
-        case .snippetFolder, .snippet, .historyItem: return true
+        case .snippetFolder, .snippet: return true
         default: return false
         }
     }
@@ -125,15 +102,6 @@ struct ClipboardManagerWindowView: View {
         .onChange(of: state.snippetFolders.map(\.id)) { _, newIDs in
             let known = Set(newIDs)
             expandedFolders = expandedFolders.intersection(known)
-        }
-        .alert("Clear unpinned clipboard history?", isPresented: $confirmClearPresented) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear History", role: .destructive) {
-                state.clearHistory(keepPinned: true)
-                model.selection = .historyGroup
-            }
-        } message: {
-            Text("Pinned items will be kept. This cannot be undone.")
         }
     }
 
@@ -195,16 +163,6 @@ struct ClipboardManagerWindowView: View {
     private var outlinePane: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                historyGroupRow
-
-                if historyExpanded {
-                    historyChildren
-                }
-
-                Divider()
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 8)
-
                 if sortedFolders.isEmpty {
                     Text("No snippet folders yet")
                         .font(.caption)
@@ -222,90 +180,7 @@ struct ClipboardManagerWindowView: View {
         .background(Color(NSColor.controlBackgroundColor).opacity(0.55))
     }
 
-    private var historyGroupRow: some View {
-        let isSelected = model.selection == .historyGroup
-        return HStack(spacing: 5) {
-            Button {
-                withAnimation(.easeOut(duration: 0.12)) { historyExpanded.toggle() }
-            } label: {
-                Image(systemName: historyExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
-                    .frame(width: 12)
-            }
-            .buttonStyle(.plain)
-
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isSelected ? .white : .secondary)
-
-            Text("History")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(isSelected ? .white : .primary)
-
-            Spacer()
-
-            Text("\(state.history.count)")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary.opacity(0.75))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(selectionBar(isSelected))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selection = .historyGroup
-        }
-    }
-
     @ViewBuilder
-    private var historyChildren: some View {
-        if state.history.isEmpty {
-            Text("Nothing copied yet")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 30)
-                .padding(.vertical, 3)
-        } else {
-            if !pinnedHistory.isEmpty {
-                rangeDisclosureRow(
-                    title: "Pinned",
-                    symbol: "pin.fill",
-                    count: pinnedHistory.count,
-                    isExpanded: pinnedExpanded
-                ) {
-                    pinnedExpanded.toggle()
-                }
-                if pinnedExpanded {
-                    ForEach(pinnedHistory) { item in
-                        historyItemRow(item, number: nil)
-                    }
-                }
-            }
-
-            let ranges = historyRanges()
-            ForEach(ranges, id: \.index) { range in
-                rangeDisclosureRow(
-                    title: range.label,
-                    symbol: "folder",
-                    count: range.items.count,
-                    isExpanded: expandedRanges.contains(range.index)
-                ) {
-                    if expandedRanges.contains(range.index) {
-                        expandedRanges.remove(range.index)
-                    } else {
-                        expandedRanges.insert(range.index)
-                    }
-                }
-                if expandedRanges.contains(range.index) {
-                    ForEach(Array(range.items.enumerated()), id: \.element.id) { offset, item in
-                        historyItemRow(item, number: range.start + offset + 1)
-                    }
-                }
-            }
-        }
-    }
-
     private func rangeDisclosureRow(title: String, symbol: String, count: Int,
                                     isExpanded: Bool, toggle: @escaping () -> Void) -> some View {
         Button(action: { withAnimation(.easeOut(duration: 0.12)) { toggle() } }) {
@@ -331,61 +206,6 @@ struct ClipboardManagerWindowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func historyItemRow(_ item: ClipItem, number: Int?) -> some View {
-        let isSelected = model.selection == .historyItem(item.id)
-        let prefix = number.map { "\($0). " } ?? ""
-        return HStack(spacing: 5) {
-            Image(systemName: item.kind.symbol)
-                .font(.system(size: 10.5))
-                .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
-                .frame(width: 13)
-            Text(prefix + shortPreview(item.text))
-                .font(.system(size: 11.5))
-                .foregroundStyle(isSelected ? .white : .primary)
-                .lineLimit(1)
-            Spacer()
-            if item.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 8.5))
-                    .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
-            }
-        }
-        .padding(.leading, 34)
-        .padding(.trailing, 8)
-        .padding(.vertical, 3.5)
-        .background(selectionBar(isSelected))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selection = .historyItem(item.id)
-        }
-        .onDrag {
-            let payload = "history:\(item.id.uuidString)"
-            dragPayload = payload
-            return NSItemProvider(object: payload as NSString)
-        }
-        .contextMenu {
-            Button("Copy") { state.copyOnly(item) }
-            Button("Paste into Previous App") { state.use(item, target: state.apps.lastExternalApp) }
-            Button(item.isPinned ? "Unpin" : "Pin") { state.togglePin(item) }
-            if !sortedFolders.isEmpty {
-                Menu("Save as Snippet in…") {
-                    ForEach(sortedFolders) { folder in
-                        Button(folder.title) {
-                            let created = state.saveAsSnippet(item, in: folder.id)
-                            expandedFolders.insert(folder.id)
-                            model.selection = .snippet(created.id)
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("Delete", role: .destructive) {
-                if model.selection == .historyItem(item.id) { model.selection = .historyGroup }
-                state.delete(item)
-            }
-        }
     }
 
     private func folderBlock(_ folder: SnippetFolder, index: Int, total: Int) -> some View {
@@ -574,15 +394,6 @@ struct ClipboardManagerWindowView: View {
     @ViewBuilder
     private var detailPane: some View {
         switch model.selection {
-        case .historyGroup:
-            historyGroupDetail
-        case .historyItem(let id):
-            if let item = state.history.first(where: { $0.id == id }) {
-                historyItemDetail(item)
-                    .id(item.id)
-            } else {
-                emptyDetail
-            }
         case .snippetFolder(let id):
             if let folder = sortedFolders.first(where: { $0.id == id }) {
                 FolderDetailPane(
@@ -638,186 +449,7 @@ struct ClipboardManagerWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var historyGroupDetail: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Clipboard History")
-                        .font(.title3.bold())
-                    Text("\(state.history.count) item\(state.history.count == 1 ? "" : "s") · \(pinnedHistory.count) pinned")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Divider()
-
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow {
-                    Text("Unpinned items").foregroundStyle(.secondary)
-                    Text("\(unpinnedHistory.count)").monospacedDigit()
-                }
-                GridRow {
-                    Text("History limit").foregroundStyle(.secondary)
-                    Text("\(state.config.maxItems) items").monospacedDigit()
-                }
-                GridRow {
-                    Text("Retention").foregroundStyle(.secondary)
-                    Text(state.config.retentionDays == 0 ? "Keep forever" : "\(state.config.retentionDays) days")
-                }
-                GridRow {
-                    Text("Recording").foregroundStyle(.secondary)
-                    Text(state.config.recordingEnabled ? "Active" : "Paused")
-                }
-            }
-            .font(.callout)
-
-            Text("Tip: drag any history item from the left pane onto a snippet folder to save it as a snippet.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            HStack {
-                Toggle("Pause recording", isOn: Binding(
-                    get: { !state.config.recordingEnabled },
-                    set: { state.config.recordingEnabled = !$0 }
-                ))
-                Spacer()
-                Button("Clear History", role: .destructive) {
-                    if state.config.confirmClearHistory {
-                        confirmClearPresented = true
-                    } else {
-                        state.clearHistory(keepPinned: true)
-                    }
-                }
-                .disabled(unpinnedHistory.isEmpty)
-            }
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func historyItemDetail(_ item: ClipItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: item.kind.symbol)
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                Text(item.kind.rawValue.capitalized)
-                    .font(.headline)
-                if item.isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(item.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let source = item.sourceApp, !source.isEmpty {
-                Text("Source: \(source)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            // Content preview
-            if item.kind == .image, let file = item.imageFile,
-               let img = NSImage(contentsOf: state.imagesDirectory.appendingPathComponent(file)) {
-                ScrollView([.vertical, .horizontal]) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 460, maxHeight: 300)
-                        .cornerRadius(6)
-                        .padding(8)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(NSColor.textBackgroundColor))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                        )
-                )
-            } else {
-                ScrollView {
-                    Text(item.text)
-                        .font(.system(size: 12.5, design: item.kind == .command ? .monospaced : .default))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(NSColor.textBackgroundColor))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                        )
-                )
-            }
-
-            // Action bar
-            HStack(spacing: 8) {
-                Button("Copy") { state.copyOnly(item) }
-                Button("Paste") { state.use(item, target: state.apps.lastExternalApp) }
-                    .buttonStyle(.borderedProminent)
-                Button(item.isPinned ? "Unpin" : "Pin") { state.togglePin(item) }
-
-                if sortedFolders.isEmpty {
-                    Button("Save as Snippet…") {
-                        let created = state.saveAsSnippet(item)
-                        if let fid = created.folderID { expandedFolders.insert(fid) }
-                        model.selection = .snippet(created.id)
-                    }
-                } else {
-                    Menu("Save as Snippet…") {
-                        ForEach(sortedFolders) { folder in
-                            Button(folder.title) {
-                                let created = state.saveAsSnippet(item, in: folder.id)
-                                expandedFolders.insert(folder.id)
-                                model.selection = .snippet(created.id)
-                            }
-                        }
-                    }
-                    .fixedSize()
-                }
-
-                Spacer()
-
-                Button("Delete", role: .destructive) {
-                    state.delete(item)
-                    model.selection = .historyGroup
-                }
-            }
-        }
-        .padding(18)
-    }
-
     // MARK: Actions
-
-    private func historyRanges() -> [(index: Int, start: Int, label: String, items: [ClipItem])] {
-        let items = unpinnedHistory
-        let size = rangeSize
-        var out: [(index: Int, start: Int, label: String, items: [ClipItem])] = []
-        var idx = 0
-        var start = 0
-        while start < items.count {
-            let end = min(start + size, items.count)
-            out.append((idx, start, "\(start + 1) - \(end)", Array(items[start..<end])))
-            start = end
-            idx += 1
-        }
-        return out
-    }
 
     private func shortPreview(_ text: String) -> String {
         let collapsed = text
@@ -848,10 +480,10 @@ struct ClipboardManagerWindowView: View {
     private func deleteFolder(_ folder: SnippetFolder) {
         state.deleteFolder(folder.id)
         if case .snippetFolder(let id) = model.selection, id == folder.id {
-            model.selection = sortedFolders.first.map { .snippetFolder($0.id) } ?? .historyGroup
+            model.selection = sortedFolders.first.map { .snippetFolder($0.id) }
         } else if case .snippet(let sid) = model.selection,
                   folder.snippets.contains(where: { $0.id == sid }) {
-            model.selection = sortedFolders.first.map { .snippetFolder($0.id) } ?? .historyGroup
+            model.selection = sortedFolders.first.map { .snippetFolder($0.id) }
         }
     }
 
@@ -866,11 +498,6 @@ struct ClipboardManagerWindowView: View {
                 let fid = s.folderID
                 state.delete(s)
                 model.selection = fid.map(ManagerSelection.snippetFolder)
-            }
-        case .historyItem(let id):
-            if let item = state.history.first(where: { $0.id == id }) {
-                state.delete(item)
-                model.selection = .historyGroup
             }
         default:
             break
@@ -897,14 +524,7 @@ struct ClipboardManagerWindowView: View {
                             folderIndex: Int?,
                             snippetIndex: Int?) -> Bool {
         func apply(_ payload: String) {
-            if payload.hasPrefix("history:"),
-               let id = UUID(uuidString: String(payload.dropFirst("history:".count))),
-               let item = state.history.first(where: { $0.id == id }) {
-                let created = state.saveAsSnippet(item, in: folderID)
-                expandedFolders.insert(folderID)
-                model.selection = .snippet(created.id)
-                setStatus("Saved history item as snippet.", error: false)
-            } else if payload.hasPrefix("snippet:"),
+            if payload.hasPrefix("snippet:"),
                       let id = UUID(uuidString: String(payload.dropFirst("snippet:".count))) {
                 state.moveSnippet(id: id, toFolder: folderID, at: snippetIndex)
                 expandedFolders.insert(folderID)

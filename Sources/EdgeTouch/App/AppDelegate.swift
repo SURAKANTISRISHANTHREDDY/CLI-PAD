@@ -10,30 +10,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var managerWindow: NSWindow?
     private let managerModel = ClipboardManagerModel()
     private var state: AppState!
-    private var picker: QuickPickerPanelController!
     private var iconSubscription: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         state = AppState()
-        picker = QuickPickerPanelController(state: state)
 
-        state.openPicker = { [weak self] in
-            self?.picker.toggle()
-        }
         state.openSettings = { [weak self] in
             self?.showSettings(tab: .general)
         }
         state.openTrackpadSettings = { [weak self] in
             self?.showSettings(tab: .trackpad)
         }
-        state.openClipboardManager = { [weak self] in
-            self?.showManagerWindow(select: .historyGroup)
-        }
         state.openSnippetEditor = { [weak self] in
             guard let self else { return }
             let firstFolder = self.state.snippetFolders.sorted(by: { $0.order < $1.order }).first
-            self.showManagerWindow(select: firstFolder.map { .snippetFolder($0.id) } ?? .historyGroup)
+            self.showManagerWindow(select: firstFolder.map { .snippetFolder($0.id) })
         }
         state.openFolderMenu = { [weak self] folder in
             self?.clipboardMenu.popUpFolderMenu(folder)
@@ -79,12 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    private func showManagerWindow(select selection: ManagerSelection) {
+    private func showManagerWindow(select selection: ManagerSelection?) {
         managerModel.selection = selection
         if managerWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(
                 rootView: ClipboardManagerWindowView(state: state, model: managerModel)))
-            window.title = "EdgeTouch – Clipboard & Snippets"
+            window.title = "EdgeTouch – Snippets"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 780, height: 520))
             window.isReleasedWhenClosed = false

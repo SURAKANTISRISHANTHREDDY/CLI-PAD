@@ -200,19 +200,6 @@ private struct GeneralSettingsTab: View {
 
                 Divider()
 
-                ClipyRow(label: "History:") {
-                    Stepper("Keep up to \(state.config.maxItems) items",
-                            value: $state.config.maxItems, in: 10...2000, step: 10)
-                    Stepper("Delete after \(state.config.retentionDays) days (0 = never)",
-                            value: $state.config.retentionDays, in: 0...365)
-                    HStack {
-                        Button("Clear unpinned") { state.clearHistory(keepPinned: true) }
-                        Button("Clear all") { state.clearHistory(keepPinned: false) }
-                    }
-                }
-
-                Divider()
-
                 ClipyRow(label: "Permissions:") {
                     permissionRow("Accessibility", permissions.accessibility) {
                         permissions.requestAccessibility()
@@ -261,14 +248,8 @@ private struct MenuSettingsTab: View {
 
             Divider()
 
-            ClipyRow(label: "Safety:") {
-                Toggle("Warn before clearing history", isOn: $state.config.confirmClearHistory)
-            }
-
-            Divider()
-
             ClipyRow(label: "Manager window:") {
-                Button("Open Clipboard & Snippets…") { state.openClipboardManager() }
+                Button("Open Snippets…") { state.openSnippetEditor() }
             }
 
             Spacer()
@@ -595,7 +576,7 @@ private struct TrackpadSettingsTab: View {
 private struct AboutSettingsTab: View {
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "circle.dotted")
+            Image(systemName: "circle.fill")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.primary)
             Text("EdgeTouch")
