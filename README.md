@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ICON.jpeg" width="128" height="128" alt="CLI-PAD icon" />
+  <img src="icon.png" width="128" height="128" alt="CLI-PAD icon" />
 </p>
 
 <h1 align="center">CLI-PAD</h1>
