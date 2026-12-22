@@ -14,6 +14,18 @@ final class EdgeControlEngine: ObservableObject {
     private let input: TrackpadInputProvider
     private let interceptor = ScrollEventInterceptor()
     private let lock = NSLock()
+    private let volumeHaptics = EdgeHapticFeedback()
+    private var lastActiveZone: EdgeZone?
+    private lazy var volumePacer = CoalescedLevelPacer(flushInterval: 1.0 / 120.0, minDelta: 0.001) { [weak self] delta in
+        guard let self else { return }
+        DispatchQueue.main.async {
+            self.onAdjust(.right, delta)
+            if let vol = self.currentVolumeLevel?() {
+                self.volumeHaptics.emitForLevel(vol)
+            }
+        }
+    }
+    var currentVolumeLevel: (() -> Double?)?
     private var classifier: EdgeZoneClassifier
     private var activeDevice: Int?
     private var cursorAnchor: CGPoint?
@@ -109,7 +121,22 @@ final class EdgeControlEngine: ObservableObject {
         if result != nil || tapped != nil || debug {
             DispatchQueue.main.async { [weak self] in
                 if debug { self?.debugTouches = frame.touches }
-                if let result { self?.onAdjust(result.zone, result.delta) }
+                if let result {
+                        if result.zone != self?.lastActiveZone {
+                            self?.lastActiveZone = result.zone
+                            if result.zone == .right {
+                                self?.volumeHaptics.resetDetent()
+                                self?.volumeHaptics.emit(.zoneSwitch)
+                            }
+                        }
+                        if result.zone == .right {
+                            self?.volumePacer.enqueue(delta: result.delta)
+                        } else {
+                            self?.onAdjust(result.zone, result.delta)
+                        }
+                    } else {
+                        self?.lastActiveZone = nil
+                    }
                 if let tapped { self?.onCornerDoubleTap(tapped) }
             }
         }
@@ -153,7 +180,13 @@ final class EdgeControlEngine: ObservableObject {
         let points = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
         let settings = config[zone]
         let delta = points / 600 * settings.sensitivity * (settings.inverted ? -1 : 1)
-        if delta != 0 { onAdjust(zone, delta) }
+        if delta != 0 {
+            if zone == .right {
+                volumePacer.enqueue(delta: delta)
+            } else {
+                onAdjust(zone, delta)
+            }
+        }
         return true
     }
 }
