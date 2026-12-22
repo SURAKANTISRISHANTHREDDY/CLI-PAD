@@ -4,15 +4,12 @@ import ServiceManagement
 import EdgeTouchCore
 
 enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
-    case general, menu, type, exclude, shortcuts, trackpad, teleprompter, about
+    case general, type, trackpad, teleprompter, about
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: return "General"
-        case .menu: return "Menu"
         case .type: return "Snippets"
-        case .exclude: return "Exclude"
-        case .shortcuts: return "Shortcuts"
         case .trackpad: return "Trackpad"
         case .teleprompter: return "Teleprompter"
         case .about: return "About"
@@ -21,10 +18,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gearshape"
-        case .menu: return "list.bullet.indent"
         case .type: return "doc.text"
-        case .exclude: return "nosign"
-        case .shortcuts: return "command"
         case .trackpad: return "rectangle.and.hand.point.up.left"
         case .teleprompter: return "text.viewfinder"
         case .about: return "info.circle"
@@ -91,10 +85,7 @@ struct SettingsView: View {
     private var detailContent: some View {
         switch navigation.selectedTab {
         case .general: GeneralSettingsTab(state: state, permissions: state.permissions)
-        case .menu: MenuSettingsTab(state: state)
         case .type: TypeSettingsTab(state: state)
-        case .exclude: ExcludeSettingsTab(state: state)
-        case .shortcuts: ShortcutsSettingsTab(state: state)
         case .trackpad: TrackpadSettingsTab(state: state, permissions: state.permissions, engine: state.engine)
         case .teleprompter: TeleprompterSettingsTab()
         case .about: AboutSettingsTab()
@@ -321,10 +312,41 @@ private struct TypeSettingsTab: View {
             ClipboardManagerWindowView(state: state, model: managerModel)
                 .frame(minHeight: 340)
             Divider()
-            ClipyRow(label: "Ignored pasteboard types:") {
-                BundleList(ids: $state.config.extraIgnoredTypes)
-                Text("Concealed, transient, and auto-generated markers are always skipped when Privacy filter is enabled.")
-                    .font(.caption).foregroundStyle(.secondary)
+            ClipyRow(label: "Snippet shortcuts:") {
+                let snippets = state.snippetFolders
+                    .sorted(by: { $0.order < $1.order })
+                    .flatMap { folder in folder.snippets.map { (folder, $0) } }
+                if snippets.isEmpty {
+                    Text("No snippets yet.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(snippets, id: \.1.id) { folder, snippet in
+                        HStack(spacing: 8) {
+                            Text(snippet.title)
+                                .frame(width: 110, alignment: .leading)
+                                .lineLimit(1)
+                                .foregroundStyle(snippet.isEnabled && folder.isEnabled ? .primary : .secondary)
+                            ShortcutRecorder(spec: Binding(
+                                get: { snippet.customShortcut },
+                                set: {
+                                    var copy = snippet
+                                    copy.customShortcut = $0
+                                    state.save(copy, in: folder.id)
+                                }))
+                            if snippet.customShortcut != nil {
+                                Button("Clear") {
+                                    var copy = snippet
+                                    copy.customShortcut = nil
+                                    state.save(copy, in: folder.id)
+                                }
+                                .controlSize(.small)
+                            }
+                            ShortcutStatusBadge(
+                                status: snippet.customShortcut != nil
+                                    ? state.hotkeyStatuses["snippet:\(snippet.id.uuidString)"] : nil
+                            )
+                        }
+                    }
+                }
             }
             Spacer()
         .padding(24)
@@ -509,7 +531,14 @@ private struct TrackpadSettingsTab: View {
                         HStack(spacing: 8) {
                             Text("Sensitivity")
                                 .frame(width: 72, alignment: .leading)
-                            Slider(value: edgeBinding(selectedZone).sensitivity, in: 0.25...3.0)
+                            Slider(value: Binding(
+                                get: { state.config[selectedZone].sensitivity },
+                                set: { newVal in
+                                    var s = state.config[selectedZone]
+                                    s.sensitivity = newVal
+                                    state.config[selectedZone] = s
+                                }
+                            ), in: 0.25...3.0)
                                 .tint(Color.primary.opacity(0.65))
                                 .frame(maxWidth: 200)
                             Text(String(format: "%.2f×", state.config[selectedZone].sensitivity))
@@ -520,7 +549,14 @@ private struct TrackpadSettingsTab: View {
                         HStack(spacing: 8) {
                             Text("Edge width")
                                 .frame(width: 72, alignment: .leading)
-                            Slider(value: edgeBinding(selectedZone).width, in: 0.03...0.25)
+                            Slider(value: Binding(
+                                get: { state.config[selectedZone].width },
+                                set: { newVal in
+                                    var s = state.config[selectedZone]
+                                    s.width = min(max(newVal, 0.03), 0.25)
+                                    state.config[selectedZone] = s
+                                }
+                            ), in: 0.03...0.25)
                                 .tint(Color.primary.opacity(0.65))
                                 .frame(maxWidth: 200)
                             Text("\(Int((state.config[selectedZone].width * 100).rounded()))%")

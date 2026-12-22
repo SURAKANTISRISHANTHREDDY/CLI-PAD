@@ -51,7 +51,7 @@ final class NotchPrompterWindowController {
         }
         guard let panel, let screen = builtIn ?? NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first else { return }
         let w = TeleprompterModel.shared.width
-        let h = TeleprompterModel.shared.height
+        let h = TeleprompterModel.shared.height + 70
         let x = screen.frame.midX - (w / 2.0)
         // Flush with top edge of the MacBook Pro 14" display so it expands downward from the notch
         let y = screen.frame.maxY - h
