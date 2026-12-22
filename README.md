@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="ICON.jpeg" width="128" height="128" alt="CLI-PAD icon" />
+</p>
+
+<h1 align="center">CLI-PAD</h1>
 # EdgeTouch
 
 macOS 14+ menu bar app: monochrome trackpad edge controls plus a native Clipy-style clipboard history and snippet manager.
