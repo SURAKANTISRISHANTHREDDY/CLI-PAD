@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 import EdgeTouchCore
@@ -202,6 +203,7 @@ private final class LazySubmenuDelegate: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        menu.minimumWidth = 268
         populate(menu)
     }
 }
@@ -211,10 +213,17 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     private var targetApp: NSRunningApplication?
     private enum MenuTab: Int {
         case clipboard = 0
-        case trackpad = 1
+        case trackpad
+        case teleprompter = 2
     }
 
     private var activeTab: MenuTab = .clipboard
+    private lazy var popover: NSPopover = {
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        return p
+    }()
     private var liveLevelViews: [EdgeZone: MenuSliderView] = [:]
     private var levelsCancellable: AnyCancellable?
     private var submenuDelegates: [LazySubmenuDelegate] = []
@@ -233,9 +242,22 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     func popUp(from statusItem: NSStatusItem) {
         targetApp = state.apps.lastExternalApp
         guard let button = statusItem.button else { return }
-        statusItem.menu = menu
-        button.performClick(nil)
-        statusItem.menu = nil
+        if popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        let view = MenuPopoverView(
+            state: state,
+            onOpenSettings: { [weak self] in self?.openSettings() },
+            onEditSnippets: { [weak self] in self?.editSnippets() },
+            onOpenTrackpadSettings: { [weak self] in self?.openTrackpadSettings() },
+            onOpenTeleprompterSettings: { [weak self] in Task { @MainActor in self?.openTeleprompterSettings() } },
+            onQuit: { NSApp.terminate(nil) },
+            onDismiss: { [weak self] in self?.popover.performClose(nil) }
+        )
+        popover.contentViewController = NSHostingController(rootView: view)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func popUpFolderMenu(_ folder: SnippetFolder) {
@@ -253,7 +275,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         rebuildMenu(menu)
     }
 
-    private func rebuildMenu(_ menu: NSMenu) {
+    @MainActor private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         submenuDelegates.removeAll()
 
@@ -261,7 +283,6 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         let tabItem = NSMenuItem()
         tabItem.view = makeTabBarView(width: 268)
         menu.addItem(tabItem)
-        menu.addItem(.separator())
 
         // 2. Active tab content rendered directly inside this menu (no side submenu box)
         switch activeTab {
@@ -269,9 +290,9 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             populateClipboardTab(menu)
         case .trackpad:
             populateTrackpad(menu)
+        case .teleprompter:
+            populateTeleprompter(menu)
         }
-
-        menu.addItem(.separator())
 
         // 3. Shared footer (Settings gear + Quit power button)
         let footerItem = NSMenuItem()
@@ -328,8 +349,17 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     }
 
     private func makeTabBarView(width: CGFloat) -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 34))
         container.autoresizingMask = [.width]
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.white.cgColor
+        container.layer?.cornerRadius = 10
+        container.layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        let topDivider = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 1))
+        topDivider.autoresizingMask = [.width]
+        topDivider.wantsLayer = true
+        topDivider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.14).cgColor
+        container.addSubview(topDivider)
 
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -343,9 +373,13 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         let clipboardImg = (NSImage(systemSymbolName: "doc.text", accessibilityDescription: "Snippets")?.withSymbolConfiguration(cfg)) ?? StatusBarIcons.documentIcon()
         clipboardImg.isTemplate = true
 
+        let prompterImg = (NSImage(systemSymbolName: "list.bullet.rectangle.portrait", accessibilityDescription: "Teleprompter")?.withSymbolConfiguration(cfg)) ?? clipboardImg
+        prompterImg.isTemplate = true
+
         let tabs: [(tab: MenuTab, image: NSImage, tooltip: String)] = [
             (.clipboard, clipboardImg, "Clipboard & Snippets"),
             (.trackpad, trackpadImg, "Trackpad Controls"),
+            (.teleprompter, prompterImg, "Teleprompter"),
         ]
 
         for entry in tabs {
@@ -358,9 +392,13 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             button.image = entry.image
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleProportionallyDown
-            button.contentTintColor = (activeTab == entry.tab) ? .labelColor : .secondaryLabelColor
+            let isSelected = (activeTab == entry.tab)
+            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: isSelected ? .bold : .regular)
+            button.contentTintColor = isSelected ? .black : .black.withAlphaComponent(0.32)
             button.target = self
             button.action = #selector(switchTab(_:))
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.heightAnchor.constraint(equalToConstant: 26).isActive = true
             stack.addArrangedSubview(button)
         }
 
@@ -374,13 +412,29 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         return container
     }
 
-    @objc private func switchTab(_ sender: NSButton) {
+    @MainActor @objc private func switchTab(_ sender: NSButton) {
         guard let next = MenuTab(rawValue: sender.tag), next != activeTab else { return }
+        let previousTab = activeTab
         activeTab = next
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rebuildMenu(menu)
         CATransaction.commit()
+
+        // Subtle fade + horizontal slide on the footer label & new items
+        let slideOffset: CGFloat = (next.rawValue > previousTab.rawValue) ? 8 : -8
+        for item in menu.items {
+            guard let v = item.view else { continue }
+            v.wantsLayer = true
+            v.alphaValue = 0.0
+            v.layer?.transform = CATransform3DMakeTranslation(slideOffset, 0, 0)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                v.animator().alphaValue = 1.0
+                v.layer?.transform = CATransform3DIdentity
+            }
+        }
     }
 
     // MARK: Trackpad Submenu (monochrome, condensed)
@@ -569,27 +623,50 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 268, height: 28))
         container.autoresizingMask = [.width]
 
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.white.cgColor
+        container.layer?.cornerRadius = 10
+        container.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        let bottomDivider = NSView(frame: NSRect(x: 0, y: container.bounds.height - 1, width: container.bounds.width, height: 1))
+        bottomDivider.autoresizingMask = [.width, .minYMargin]
+        bottomDivider.wantsLayer = true
+        bottomDivider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.14).cgColor
+        container.addSubview(bottomDivider)
+
         let settingsBtn = NSButton()
         settingsBtn.bezelStyle = .inline
         settingsBtn.isBordered = false
-        settingsBtn.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
+        settingsBtn.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .bold))
         settingsBtn.imagePosition = .imageOnly
         settingsBtn.toolTip = "Settings (⌘,)"
         settingsBtn.target = self
         settingsBtn.action = #selector(footerOpenSettings(_:))
-        settingsBtn.contentTintColor = .secondaryLabelColor
+        settingsBtn.contentTintColor = .black
         settingsBtn.translatesAutoresizingMaskIntoConstraints = false
 
         let quitBtn = NSButton()
         quitBtn.bezelStyle = .inline
         quitBtn.isBordered = false
-        quitBtn.image = NSImage(systemSymbolName: "power", accessibilityDescription: "Quit")
+        quitBtn.image = NSImage(systemSymbolName: "power", accessibilityDescription: "Quit")?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .bold))
         quitBtn.imagePosition = .imageOnly
         quitBtn.toolTip = "Quit (⌘Q)"
         quitBtn.target = self
         quitBtn.action = #selector(footerQuitApp(_:))
-        quitBtn.contentTintColor = .secondaryLabelColor
+        quitBtn.contentTintColor = .black
         quitBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let tabLabelText: String
+        switch activeTab {
+        case .clipboard: tabLabelText = "SNIPPETS"
+        case .trackpad: tabLabelText = "TOUCHPAD CONTROLS"
+        case .teleprompter: tabLabelText = "TELEPROMPTER"
+        }
+
+        let tabLabel = NSTextField(labelWithString: tabLabelText)
+        tabLabel.font = .systemFont(ofSize: 10, weight: .semibold)
+        tabLabel.textColor = .black
+        tabLabel.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(tabLabel)
 
         let stack = NSStackView(views: [settingsBtn, quitBtn])
         stack.orientation = .horizontal
@@ -601,6 +678,8 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
             stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             container.heightAnchor.constraint(equalToConstant: 28),
+            tabLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 22),
+            tabLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             settingsBtn.widthAnchor.constraint(equalToConstant: 16),
             settingsBtn.heightAnchor.constraint(equalToConstant: 16),
             quitBtn.widthAnchor.constraint(equalToConstant: 16),
@@ -619,4 +698,70 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         sender.enclosingMenuItem?.menu?.cancelTracking()
         quitApp()
     }
+
+    // MARK: Teleprompter Submenu
+
+    @MainActor private func populateTeleprompter(_ menu: NSMenu) {
+        let model = TeleprompterModel.shared
+
+        let enableItem = NSMenuItem(title: "Enable Teleprompter",
+                                    action: #selector(toggleTeleprompterEnabled), keyEquivalent: "")
+        enableItem.target = self
+        enableItem.state = model.isVisible ? .on : .off
+        menu.addItem(enableItem)
+
+        let hoverItem = NSMenuItem(title: "Expand Only on Hover",
+                                   action: #selector(toggleTeleprompterHover), keyEquivalent: "")
+        hoverItem.target = self
+        hoverItem.isEnabled = model.isVisible
+        hoverItem.state = model.hoverToExpand ? .on : .off
+        menu.addItem(hoverItem)
+
+        menu.addItem(.separator())
+
+        let playItem = NSMenuItem(title: model.isPlaying ? "Pause Scroll" : "Play Scroll",
+                                  action: #selector(toggleTeleprompterPlay), keyEquivalent: "")
+        playItem.target = self
+        playItem.isEnabled = model.isVisible
+        menu.addItem(playItem)
+
+        let resetItem = NSMenuItem(title: "Reset to Top",
+                                   action: #selector(resetTeleprompterScroll), keyEquivalent: "")
+        resetItem.target = self
+        resetItem.isEnabled = model.isVisible
+        menu.addItem(resetItem)
+
+        menu.addItem(.separator())
+
+        let editItem = NSMenuItem(title: "Add / Edit Scripts…",
+                                  action: #selector(openTeleprompterSettings), keyEquivalent: "")
+        editItem.target = self
+        menu.addItem(editItem)
+    }
+
+    @MainActor @objc private func toggleTeleprompterEnabled() {
+        TeleprompterModel.shared.toggleOverlay()
+    }
+
+    @MainActor @objc private func toggleTeleprompterHover() {
+        TeleprompterModel.shared.hoverToExpand.toggle()
+    }
+
+    @MainActor @objc private func toggleTeleprompterPlay() {
+        let model = TeleprompterModel.shared
+        if !model.isVisible { model.isVisible = true }
+        model.isPlaying.toggle()
+    }
+
+    @MainActor @objc private func resetTeleprompterScroll() {
+        TeleprompterModel.shared.resetScroll()
+    }
+
+    @MainActor @objc private func openTeleprompterSettings() {
+        state.openSettings()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Notification.Name("EdgeTouch.openTeleprompterSettings"), object: nil)
+        }
+    }
+
 }

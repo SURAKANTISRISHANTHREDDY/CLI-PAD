@@ -4,7 +4,7 @@ import ServiceManagement
 import EdgeTouchCore
 
 enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
-    case general, menu, type, exclude, shortcuts, trackpad, about
+    case general, menu, type, exclude, shortcuts, trackpad, teleprompter, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .exclude: return "Exclude"
         case .shortcuts: return "Shortcuts"
         case .trackpad: return "Trackpad"
+        case .teleprompter: return "Teleprompter"
         case .about: return "About"
         }
     }
@@ -25,6 +26,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .exclude: return "nosign"
         case .shortcuts: return "command"
         case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .teleprompter: return "text.viewfinder"
         case .about: return "info.circle"
         }
     }
@@ -62,6 +64,9 @@ struct SettingsView: View {
                 .padding(.vertical, 3)
                 .tag(tab)
             }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("EdgeTouch.openTeleprompterSettings"))) { _ in
+                navigation.selectedTab = .teleprompter
+            }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 260)
             .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
@@ -91,6 +96,7 @@ struct SettingsView: View {
         case .exclude: ExcludeSettingsTab(state: state)
         case .shortcuts: ShortcutsSettingsTab(state: state)
         case .trackpad: TrackpadSettingsTab(state: state, permissions: state.permissions, engine: state.engine)
+        case .teleprompter: TeleprompterSettingsTab()
         case .about: AboutSettingsTab()
         }
     }
@@ -256,7 +262,7 @@ private struct GeneralSettingsTab: View {
                 }
             }
             .padding(24)
-            .onAppear { permissions.refresh() }
+.onAppear { permissions.refresh() }
         }
     }
 
@@ -308,9 +314,13 @@ private struct MenuSettingsTab: View {
 
 private struct TypeSettingsTab: View {
     @ObservedObject var state: AppState
+    @StateObject private var managerModel = ClipboardManagerModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            ClipboardManagerWindowView(state: state, model: managerModel)
+                .frame(minHeight: 340)
+            Divider()
             ClipyRow(label: "Ignored pasteboard types:") {
                 BundleList(ids: $state.config.extraIgnoredTypes)
                 Text("Concealed, transient, and auto-generated markers are always skipped when Privacy filter is enabled.")
@@ -687,5 +697,101 @@ private struct AboutSettingsTab: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
+    }
+}
+
+
+private struct TeleprompterSettingsTab: View {
+    @ObservedObject var model = TeleprompterModel.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Toggle("Enable Notch Teleprompter", isOn: $model.isVisible)
+                .toggleStyle(.switch)
+
+            Toggle("Expand only on hover", isOn: $model.hoverToExpand)
+                .toggleStyle(.switch)
+                .disabled(!model.isVisible)
+
+            HStack(spacing: 10) {
+                Button(model.isVisible ? "Hide Notch Prompter" : "Show Notch Prompter") {
+                    model.toggleOverlay()
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button(model.isPlaying ? "Pause" : "Play") {
+                    if !model.isVisible { model.isVisible = true }
+                    model.isPlaying.toggle()
+                }
+                .buttonStyle(.bordered)
+
+                Button("Reset") {
+                    model.resetScroll()
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Script").font(.headline)
+                TextEditor(text: $model.script)
+                    .font(.system(size: 13))
+                    .frame(height: 110)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Appearance").font(.headline)
+
+                Picker("Font style", selection: $model.fontStyle) {
+                    ForEach(PrompterFontStyle.allCases) { style in
+                        Text(style.rawValue).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("Alignment", selection: $model.alignment) {
+                    ForEach(PrompterAlignment.allCases) { align in
+                        Text(align.rawValue).tag(align)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    Text("Font size").frame(width: 90, alignment: .leading)
+                    Slider(value: $model.fontSize, in: 12...28, step: 1)
+                    Text("\(Int(model.fontSize)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Line spacing").frame(width: 90, alignment: .leading)
+                    Slider(value: $model.lineSpacing, in: 0...14, step: 1)
+                    Text("\(Int(model.lineSpacing)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Width").frame(width: 90, alignment: .leading)
+                    Slider(value: $model.width, in: 340...720, step: 10)
+                    Text("\(Int(model.width)) px").monospacedDigit().frame(width: 48, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Height").frame(width: 90, alignment: .leading)
+                    Slider(value: $model.height, in: 90...260, step: 10)
+                    Text("\(Int(model.height)) px").monospacedDigit().frame(width: 48, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Scroll speed").frame(width: 90, alignment: .leading)
+                    Slider(value: $model.scrollSpeed, in: 8...90, step: 2)
+                    Text("\(Int(model.scrollSpeed)) pt/s").monospacedDigit().frame(width: 56, alignment: .trailing)
+                }
+            }
+        }
     }
 }
