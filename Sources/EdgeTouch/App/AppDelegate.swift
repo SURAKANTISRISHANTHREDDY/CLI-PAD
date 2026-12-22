@@ -62,7 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = NSWindow(contentViewController: NSHostingController(
                 rootView: SettingsView(state: state, navigation: settingsModel)))
             window.title = "EdgeTouch Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 780, height: 700))
+            window.contentMinSize = NSSize(width: 680, height: 580)
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window

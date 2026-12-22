@@ -5,6 +5,7 @@ import EdgeTouchCore
 /// Touch frames arrive on a background thread, so shared state sits behind `lock`.
 final class EdgeControlEngine: ObservableObject {
     var onAdjust: (EdgeZone, Double) -> Void = { _, _ in }
+    var onCornerDoubleTap: (CornerZone) -> Void = { _ in }
     @Published private(set) var rawTouchAvailable = false
     @Published private(set) var tapActive = false
     /// Only filled while the Settings diagram is visible.
@@ -101,13 +102,15 @@ final class EdgeControlEngine: ObservableObject {
         } else {
             cursorAnchor = nil
         }
+        let tapped = classifier.consumeDoubleTap()
         let debug = debugging
         lock.unlock()
 
-        if result != nil || debug {
+        if result != nil || tapped != nil || debug {
             DispatchQueue.main.async { [weak self] in
                 if debug { self?.debugTouches = frame.touches }
                 if let result { self?.onAdjust(result.zone, result.delta) }
+                if let tapped { self?.onCornerDoubleTap(tapped) }
             }
         }
     }

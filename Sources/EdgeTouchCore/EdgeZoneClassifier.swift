@@ -80,13 +80,10 @@ public struct EdgeZoneClassifier: Sendable {
 
     public func corner(x: Double, y: Double) -> CornerZone? {
         let size = min(max(config.cornerSize, 0.05), 0.25)
-        guard y <= size else { return nil }
-        if config.bottomLeft.enabled && config.bottomLeft.action != .none && x <= size {
-            return .bottomLeft
-        }
-        if config.bottomRight.enabled && config.bottomRight.action != .none && x >= 1 - size {
-            return .bottomRight
-        }
+        if config.bottomLeft.enabled && config.bottomLeft.action != .none && x <= size && y <= size { return .bottomLeft }
+        if config.bottomRight.enabled && config.bottomRight.action != .none && x >= 1 - size && y <= size { return .bottomRight }
+        if config.topLeft.enabled && config.topLeft.action != .none && x <= size && y >= 1 - size { return .topLeft }
+        if config.topRight.enabled && config.topRight.action != .none && x >= 1 - size && y >= 1 - size { return .topRight }
         return nil
     }
 
@@ -95,6 +92,7 @@ public struct EdgeZoneClassifier: Sendable {
         if config.left.enabled && x <= config.left.width { return .left }
         if config.right.enabled && x >= 1 - config.right.width { return .right }
         if config.top.enabled && y >= 1 - config.top.width { return .top }
+        if config.bottom.enabled && y <= config.bottom.width { return .bottom }
         return nil
     }
 
@@ -226,7 +224,7 @@ public struct EdgeZoneClassifier: Sendable {
     }
 
     private func axis(for zone: EdgeZone) -> SwipeAxis {
-        zone == .top ? config.topAxis : .vertical
+        zone == .top ? config.topAxis : (zone == .bottom ? config.bottomAxis : .vertical)
     }
 
     private func travel(

@@ -306,7 +306,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        for zone in EdgeZone.allCases {
+        for zone in EdgeZone.allCases where zone != .bottom {
             let item = NSMenuItem()
             item.view = MenuSliderView(
                 title: zone.controlName,
@@ -322,7 +322,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(sectionHeader("Edge Width"))
 
-        for (title, zone) in [("Left", EdgeZone.left), ("Right", EdgeZone.right), ("Top", EdgeZone.top)] {
+        for (title, zone) in [("Left", EdgeZone.left), ("Right", EdgeZone.right), ("Top", EdgeZone.top), ("Bottom", EdgeZone.bottom)] {
             let item = NSMenuItem()
             item.view = MenuSliderView(
                 title: title,
@@ -332,6 +332,25 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             ) { [weak self] newValue in
                 self?.state.config[zone].width = min(max(newValue, 0.03), 0.25)
             }
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        menu.addItem(sectionHeader("Corner Double-Tap"))
+        for corner in CornerZone.allCases {
+            let s = state.config[corner]
+            let desc: String
+            if !s.enabled {
+                desc = "Disabled"
+            } else if s.action == .openApp {
+                desc = s.appName ?? "No app selected"
+            } else {
+                desc = s.action.displayName
+            }
+            let item = NSMenuItem(title: "\(corner.displayName): \(desc)",
+                                  action: #selector(openTrackpadSettings), keyEquivalent: "")
+            item.target = self
             menu.addItem(item)
         }
 

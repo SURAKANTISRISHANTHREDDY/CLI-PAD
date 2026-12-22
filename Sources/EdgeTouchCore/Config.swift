@@ -1,26 +1,31 @@
 import Foundation
 
 public enum EdgeZone: String, Codable, CaseIterable, Sendable {
-    case left, right, top
+    case left, right, top, bottom
     public var controlName: String {
         switch self {
         case .left: return "Display Brightness"
         case .right: return "Volume"
         case .top: return "Keyboard Backlight"
+        case .bottom: return "Bottom Slider"
         }
     }
 }
 
 public enum CornerZone: String, Codable, CaseIterable, Sendable {
-    case bottomLeft, bottomRight
+    case topLeft, topRight, bottomLeft, bottomRight
     public var displayName: String {
         switch self {
+        case .topLeft: return "Top Left"
+        case .topRight: return "Top Right"
         case .bottomLeft: return "Bottom Left"
         case .bottomRight: return "Bottom Right"
         }
     }
     public var shortName: String {
         switch self {
+        case .topLeft: return "TL"
+        case .topRight: return "TR"
         case .bottomLeft: return "BL"
         case .bottomRight: return "BR"
         }
@@ -28,7 +33,7 @@ public enum CornerZone: String, Codable, CaseIterable, Sendable {
 }
 
 public enum CornerActionKind: String, Codable, CaseIterable, Sendable {
-    case none, openApp, toggleMute, openQuickPicker, sleepDisplay
+    case none, openApp, toggleMute, openQuickPicker, sleepDisplay, nextTrack, previousTrack
     public var displayName: String {
         switch self {
         case .none: return "None"
@@ -36,11 +41,14 @@ public enum CornerActionKind: String, Codable, CaseIterable, Sendable {
         case .toggleMute: return "Toggle Mute"
         case .openQuickPicker: return "Open Quick Picker"
         case .sleepDisplay: return "Sleep Display"
+        case .nextTrack: return "Next Track"
+        case .previousTrack: return "Previous Track"
         }
     }
 }
 
 public struct CornerSettings: Codable, Equatable, Sendable {
+    public var areaSize: Double? = nil
     public var enabled = true
     public var action = CornerActionKind.none
     public var appBundleID: String?
@@ -127,12 +135,17 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var left = EdgeSettings()
     public var right = EdgeSettings()
     public var top = EdgeSettings()
+    public var bottom = EdgeSettings()
     public var topAxis = SwipeAxis.horizontal
+    public var bottomAxis = SwipeAxis.horizontal
+    public var bottomTarget: EdgeZone = .right
     public var fingerMode = FingerMode.either
     public var ignoreTouchesWhileTyping = true
     public var showHUD = true
     public var useSimpleOverlayFallback = false
     public var cornerSize = 0.12
+    public var topLeft = CornerSettings()
+    public var topRight = CornerSettings()
     public var bottomLeft = CornerSettings()
     public var bottomRight = CornerSettings()
     public var excludedApps: [String] = []
@@ -176,7 +189,10 @@ public struct AppConfig: Codable, Equatable, Sendable {
         left = try c.decodeIfPresent(EdgeSettings.self, forKey: .left) ?? d.left
         right = try c.decodeIfPresent(EdgeSettings.self, forKey: .right) ?? d.right
         top = try c.decodeIfPresent(EdgeSettings.self, forKey: .top) ?? d.top
+        bottom = try c.decodeIfPresent(EdgeSettings.self, forKey: .bottom) ?? d.bottom
         topAxis = try c.decodeIfPresent(SwipeAxis.self, forKey: .topAxis) ?? d.topAxis
+        bottomAxis = try c.decodeIfPresent(SwipeAxis.self, forKey: .bottomAxis) ?? d.bottomAxis
+        bottomTarget = try c.decodeIfPresent(EdgeZone.self, forKey: .bottomTarget) ?? d.bottomTarget
         let decodedFingerMode = try c.decodeIfPresent(FingerMode.self, forKey: .fingerMode) ?? d.fingerMode
         // One-time v2 migration: reset saved "two"-only configs to "one or two".
         fingerMode = decodedVersion < 2 ? .either : decodedFingerMode
@@ -184,6 +200,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD
         useSimpleOverlayFallback = try c.decodeIfPresent(Bool.self, forKey: .useSimpleOverlayFallback) ?? d.useSimpleOverlayFallback
         cornerSize = try c.decodeIfPresent(Double.self, forKey: .cornerSize) ?? d.cornerSize
+        topLeft = try c.decodeIfPresent(CornerSettings.self, forKey: .topLeft) ?? d.topLeft
+        topRight = try c.decodeIfPresent(CornerSettings.self, forKey: .topRight) ?? d.topRight
         bottomLeft = try c.decodeIfPresent(CornerSettings.self, forKey: .bottomLeft) ?? d.bottomLeft
         bottomRight = try c.decodeIfPresent(CornerSettings.self, forKey: .bottomRight) ?? d.bottomRight
         excludedApps = try c.decodeIfPresent([String].self, forKey: .excludedApps) ?? d.excludedApps
@@ -213,6 +231,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
             case .left: return left
             case .right: return right
             case .top: return top
+            case .bottom: return bottom
             }
         }
         set {
@@ -220,19 +239,28 @@ public struct AppConfig: Codable, Equatable, Sendable {
             case .left: left = newValue
             case .right: right = newValue
             case .top: top = newValue
+            case .bottom: bottom = newValue
             }
         }
+    }
+
+    public func area(for corner: CornerZone) -> Double {
+        return min(max(cornerSize, 0.05), 0.25)
     }
 
     public subscript(corner: CornerZone) -> CornerSettings {
         get {
             switch corner {
+            case .topLeft: return topLeft
+            case .topRight: return topRight
             case .bottomLeft: return bottomLeft
             case .bottomRight: return bottomRight
             }
         }
         set {
             switch corner {
+            case .topLeft: topLeft = newValue
+            case .topRight: topRight = newValue
             case .bottomLeft: bottomLeft = newValue
             case .bottomRight: bottomRight = newValue
             }

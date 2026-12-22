@@ -13,6 +13,7 @@ final class EdgeHUDController {
         case .left: icon = "sun.max.fill"
         case .right: icon = level <= 0.001 ? "speaker.slash.fill" : "speaker.wave.2.fill"
         case .top: icon = "keyboard"
+        case .bottom: icon = "slider.horizontal.3"
         }
         present(AnyView(VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 30)).frame(height: 34)

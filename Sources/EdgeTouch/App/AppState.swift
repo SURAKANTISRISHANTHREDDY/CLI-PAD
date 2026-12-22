@@ -44,6 +44,8 @@ final class AppState: ObservableObject {
     func start() {
         publishStores()
         engine.onAdjust = { [weak self] zone, delta in self?.adjust(zone, by: delta) }
+        engine.onCornerDoubleTap = { [weak self] c in self?.handleCornerDoubleTap(c) }
+        engine.onCornerDoubleTap = { [weak self] c in self?.handleCornerDoubleTap(c) }
         apps.onChange = { [weak self] in self?.applyEngineConfig() }
         applyConfig()
         engine.start()
@@ -91,12 +93,109 @@ final class AppState: ObservableObject {
         levels[zone] = v
     }
 
+    private var lastHapticBucket: [EdgeZone: Int] = [:]
+
     private func adjust(_ zone: EdgeZone, by delta: Double) {
-        guard let control = controls[zone], let current = control.level else { return }
-        // Keep our own running value: some devices quantize and would swallow small steps.
-        let base = levels[zone].flatMap { abs($0 - current) < 0.07 ? $0 : nil } ?? current
-        setLevel(zone, base + delta)
-        if config.showHUD { hud.show(zone: zone, level: levels[zone] ?? 0) }
+        let t: EdgeZone = zone == .bottom ? (config.bottomTarget == .bottom ? .right : config.bottomTarget) : zone
+        guard let control = controls[t], let current = control.level else { return }
+        let base = levels[t].flatMap { abs($0 - current) < 0.07 ? $0 : nil } ?? current
+        setLevel(t, base + delta)
+        let newVal = levels[t] ?? 0
+        let bucket = Int((newVal * 20).rounded()) // tick every 5%
+        if lastHapticBucket[t] != bucket {
+            lastHapticBucket[t] = bucket
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        if config.showHUD { hud.show(zone: t, level: newVal) }
+    }
+
+    private func handleCornerDoubleTap(_ corner: CornerZone) {
+        let s = config[corner]
+        guard s.enabled else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        switch s.action {
+        case .none, .openQuickPicker: break
+        case .openApp:
+            let targetURL: URL? = {
+                if let path = s.appPath { return URL(fileURLWithPath: path) }
+                if let bid = s.appBundleID { return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) }
+                return nil
+            }()
+            guard let url = targetURL else { return }
+
+            let front = NSWorkspace.shared.frontmostApplication
+            let targetBundleID = s.appBundleID ?? Bundle(url: url)?.bundleIdentifier
+            let isFrontmost: Bool = {
+                if let frontBID = front?.bundleIdentifier, let targetBundleID, frontBID == targetBundleID {
+                    return true
+                }
+                if let frontURL = front?.bundleURL?.standardizedFileURL, frontURL == url.standardizedFileURL {
+                    return true
+                }
+                return false
+            }()
+
+            if isFrontmost, let app = front {
+                minimizeOrHide(app: app)
+            } else {
+                NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            }
+        case .toggleMute:
+            if let cur = controls[.right]?.level {
+                let next = cur > 0.01 ? 0.0 : 0.5
+                setLevel(.right, next)
+                if config.showHUD { hud.show(zone: .right, level: next) }
+            }
+        case .sleepDisplay:
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["displaysleepnow"]; try? p.run()
+        case .nextTrack:
+            sendMediaKey(NX_KEYTYPE_NEXT)
+        case .previousTrack:
+            sendMediaKey(NX_KEYTYPE_PREVIOUS)
+        }
+    }
+
+
+    private func sendMediaKey(_ keyType: Int32) {
+        func post(keyDown: Bool) {
+            let flags = NSEvent.ModifierFlags(rawValue: keyDown ? 0xa00 : 0xb00)
+            let data1 = Int((keyType << 16) | ((keyDown ? 0xa : 0xb) << 8))
+            guard let ev = NSEvent.otherEvent(
+                with: .systemDefined,
+                location: .zero,
+                modifierFlags: flags,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                subtype: 8,
+                data1: data1,
+                data2: -1
+            ) else { return }
+            ev.cgEvent?.post(tap: .cghidEventTap)
+        }
+        post(keyDown: true)
+        post(keyDown: false)
+    }
+
+
+    private func minimizeOrHide(app: NSRunningApplication) {
+        let name = app.localizedName ?? ""
+        if !name.isEmpty {
+            let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let script = """
+            tell application "System Events"
+                tell process "\(escaped)"
+                    set miniaturized of every window to true
+                end tell
+            end tell
+            """
+            if let appleScript = NSAppleScript(source: script) {
+                var error: NSDictionary?
+                appleScript.executeAndReturnError(&error)
+                if error == nil { return }
+            }
+        }
+        app.hide()
     }
 
     // MARK: Current app

@@ -46,7 +46,7 @@ struct SettingsView: View {
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(SettingsTab.about)
         }
-        .frame(width: 600, height: 540)
+        .frame(minWidth: 680, idealWidth: 780, minHeight: 580, idealHeight: 700)
     }
 }
 
@@ -210,8 +210,8 @@ private struct GeneralSettingsTab: View {
                 }
             }
             .padding(24)
+            .onAppear { permissions.refresh() }
         }
-        .onAppear { permissions.refresh() }
     }
 
     private func permissionRow(_ name: String, _ ok: Bool, action: @escaping () -> Void) -> some View {
@@ -225,7 +225,7 @@ private struct GeneralSettingsTab: View {
             }
         }
         .frame(maxWidth: 320)
-    }
+}
 }
 
 // MARK: 2. Menu Tab
@@ -253,12 +253,12 @@ private struct MenuSettingsTab: View {
             }
 
             Spacer()
-        }
         .padding(24)
     }
 }
 
 // MARK: 3. Type Tab
+}
 
 private struct TypeSettingsTab: View {
     @ObservedObject var state: AppState
@@ -271,12 +271,12 @@ private struct TypeSettingsTab: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-        }
         .padding(24)
     }
 }
 
 // MARK: 4. Exclude Tab
+}
 
 private struct ExcludeSettingsTab: View {
     @ObservedObject var state: AppState
@@ -289,12 +289,12 @@ private struct ExcludeSettingsTab: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-        }
         .padding(24)
     }
 }
 
 // MARK: 5. Shortcuts Tab
+}
 
 private struct ShortcutsSettingsTab: View {
     @ObservedObject var state: AppState
@@ -396,19 +396,20 @@ private struct ShortcutsSettingsTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 164)
-            }
             .padding(24)
         }
     }
 }
 
 // MARK: 6. Trackpad Tab (strictly monochrome)
+}
 
 private struct TrackpadSettingsTab: View {
     @ObservedObject var state: AppState
     @ObservedObject var permissions: PermissionsManager
     @ObservedObject var engine: EdgeControlEngine
     @State private var selectedZone: EdgeZone = .left
+    @State private var showDoubleTapSection = false
 
     var body: some View {
         ScrollView {
@@ -423,55 +424,104 @@ private struct TrackpadSettingsTab: View {
 
                 Divider()
 
-                // 2. Per-edge settings (monochrome selector + controls)
-                ClipyRow(label: "Edge:") {
-                    Picker("", selection: $selectedZone) {
-                        Text("Left (Brightness)").tag(EdgeZone.left)
-                        Text("Right (Volume)").tag(EdgeZone.right)
-                        Text("Top (Backlight)").tag(EdgeZone.top)
+                // 2. Edges vs Double-Tap section switcher
+                ClipyRow(label: "Section:") {
+                    Picker("", selection: $showDoubleTapSection) {
+                        Text("Edge Sliders").tag(false)
+                        Text("Corner Double-Tap").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(maxWidth: 340)
+                    .frame(maxWidth: 320)
                 }
 
-                ClipyRow(label: "\(selectedZone.shortName) settings:") {
-                    Toggle("Enabled", isOn: edgeBinding(selectedZone).enabled)
-                    HStack(spacing: 8) {
-                        Text("Sensitivity")
-                            .frame(width: 72, alignment: .leading)
-                        Slider(value: edgeBinding(selectedZone).sensitivity, in: 0.25...3.0)
-                            .tint(Color.primary.opacity(0.65))
-                            .frame(maxWidth: 200)
-                        Text(String(format: "%.2f×", state.config[selectedZone].sensitivity))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .trailing)
+                if !showDoubleTapSection {
+                    ClipyRow(label: "Edge:") {
+                        Picker("", selection: $selectedZone) {
+                            Text("Left (Brightness)").tag(EdgeZone.left)
+                            Text("Right (Volume)").tag(EdgeZone.right)
+                            Text("Top (Backlight)").tag(EdgeZone.top)
+                            Text("Bottom").tag(EdgeZone.bottom)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 420)
                     }
-                    Toggle("Invert direction", isOn: edgeBinding(selectedZone).inverted)
-                    modifierPicker("Modifier:", edgeBinding(selectedZone).modifier)
-                    HStack(spacing: 8) {
-                        Text("Curve:")
-                            .frame(width: 72, alignment: .leading)
-                        Picker("", selection: edgeBinding(selectedZone).curve) {
-                            ForEach(ResponseCurve.allCases, id: \.self) {
-                                Text($0.rawValue.capitalized).tag($0)
+
+                    ClipyRow(label: "\(selectedZone.shortName) settings:") {
+                        Toggle("Enabled", isOn: edgeBinding(selectedZone).enabled)
+                        HStack(spacing: 8) {
+                            Text("Sensitivity")
+                                .frame(width: 72, alignment: .leading)
+                            Slider(value: edgeBinding(selectedZone).sensitivity, in: 0.25...3.0)
+                                .tint(Color.primary.opacity(0.65))
+                                .frame(maxWidth: 200)
+                            Text(String(format: "%.2f×", state.config[selectedZone].sensitivity))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                        HStack(spacing: 8) {
+                            Text("Edge width")
+                                .frame(width: 72, alignment: .leading)
+                            Slider(value: edgeBinding(selectedZone).width, in: 0.03...0.25)
+                                .tint(Color.primary.opacity(0.65))
+                                .frame(maxWidth: 200)
+                            Text("\(Int((state.config[selectedZone].width * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                        Toggle("Invert direction", isOn: edgeBinding(selectedZone).inverted)
+                        if selectedZone == .bottom {
+                            HStack(spacing: 8) {
+                                Text("Controls:")
+                                    .frame(width: 72, alignment: .leading)
+                                Picker("", selection: $state.config.bottomTarget) {
+                                    Text("Volume").tag(EdgeZone.right)
+                                    Text("Brightness").tag(EdgeZone.left)
+                                    Text("Backlight").tag(EdgeZone.top)
+                                }
+                                .labelsHidden()
+                                .frame(width: 140)
                             }
                         }
-                        .labelsHidden()
-                        .frame(width: 140)
                     }
-                    if selectedZone == .top {
+
+                }
+                if showDoubleTapSection {
+                    ClipyRow(label: "Corner double-tap:") {
                         HStack(spacing: 8) {
-                            Text("Swipe axis:")
-                                .frame(width: 72, alignment: .leading)
-                            Picker("", selection: $state.config.topAxis) {
-                                ForEach(SwipeAxis.allCases, id: \.self) {
-                                    Text($0.rawValue.capitalized).tag($0)
+                            Text("Corner size")
+                                .frame(width: 78, alignment: .leading)
+                            Slider(value: $state.config.cornerSize, in: 0.05...0.25)
+                                .tint(Color.primary.opacity(0.65))
+                                .frame(maxWidth: 180)
+                            Text("\(Int((state.config.cornerSize * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(CornerZone.allCases, id: \.self) { c in
+                            HStack(spacing: 8) {
+                                Toggle(c.displayName, isOn: cornerBinding(c).enabled)
+                                    .frame(width: 120, alignment: .leading)
+                                Picker("", selection: cornerBinding(c).action) {
+                                    Text("None").tag(CornerActionKind.none)
+                                    Text("Open App…").tag(CornerActionKind.openApp)
+                                    Text("Toggle Mute").tag(CornerActionKind.toggleMute)
+                                    Text("Sleep Display").tag(CornerActionKind.sleepDisplay)
+                                    Text("Next Track").tag(CornerActionKind.nextTrack)
+                                    Text("Previous Track").tag(CornerActionKind.previousTrack)
+                                }
+                                .labelsHidden()
+                                .frame(width: 130)
+                                if state.config[c].action == .openApp {
+                                    Button(state.config[c].appName ?? "Choose App…") {
+                                        pickApp(for: c)
+                                    }
+                                    .controlSize(.small)
                                 }
                             }
-                            .labelsHidden()
-                            .frame(width: 140)
                         }
                     }
                 }
@@ -492,18 +542,6 @@ private struct TrackpadSettingsTab: View {
 
                 Divider()
 
-                // 4. Fallback
-                ClipyRow(label: "Fallback scroll:") {
-                    Text("Used only when raw touch input is unavailable (modifier + scroll).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    modifierPicker("Volume:", $state.config.fallbackVolume)
-                    modifierPicker("Brightness:", $state.config.fallbackBrightness)
-                    modifierPicker("Backlight:", $state.config.fallbackKeyboard)
-                }
-
-                Divider()
-
                 // 5. Excluded apps
                 ClipyRow(label: "Excluded apps:") {
                     if let currentID = state.apps.lastExternalBundleID,
@@ -515,34 +553,39 @@ private struct TrackpadSettingsTab: View {
                     }
                     BundleList(ids: $state.config.excludedApps)
                 }
-
-                Divider()
-
-                // 6. Status (plain monochrome text & buttons)
-                ClipyRow(label: "Status:") {
-                    statusLine("Raw touch input", engine.rawTouchAvailable)
-                    statusLine("Scroll blocking", engine.tapActive)
-                    statusLine("Accessibility", permissions.accessibility)
-                    statusLine("Input Monitoring", permissions.inputMonitoring)
-                    HStack(spacing: 8) {
-                        if !permissions.accessibility {
-                            Button("Grant Accessibility") { permissions.requestAccessibility() }
-                        }
-                        if !permissions.inputMonitoring {
-                            Button("Grant Input Monitoring") { permissions.requestInputMonitoring() }
-                        }
-                        Button("Restart input") { engine.restart() }
-                    }
-                    .padding(.top, 2)
-                }
             }
             .padding(24)
+            .onAppear { permissions.refresh() }
         }
-        .onAppear { permissions.refresh() }
     }
 
     private func edgeBinding(_ zone: EdgeZone) -> Binding<EdgeSettings> {
         Binding(get: { state.config[zone] }, set: { state.config[zone] = $0 })
+    }
+    private func cornerAreaBinding(_ c: CornerZone) -> Binding<Double> {
+        Binding(
+            get: { state.config.area(for: c) },
+            set: { newVal in
+                var s = state.config[c]
+                s.areaSize = min(max(newVal, 0.05), 0.25)
+                state.config[c] = s
+            }
+        )
+    }
+
+    private func cornerBinding(_ c: CornerZone) -> Binding<CornerSettings> {
+        Binding(get: { state.config[c] }, set: { state.config[c] = $0 })
+    }
+    private func pickApp(for c: CornerZone) {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.application]
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        if p.runModal() == .OK, let u = p.url {
+            var s = state.config[c]; s.appPath = u.path
+            s.appName = u.deletingPathExtension().lastPathComponent
+            s.appBundleID = Bundle(url: u)?.bundleIdentifier
+            s.action = .openApp; s.enabled = true; state.config[c] = s
+        }
     }
 
     private func modifierPicker(_ title: String, _ value: Binding<ModifierKey>) -> some View {
