@@ -218,6 +218,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     }
 
     private var activeTab: MenuTab = .clipboard
+    private weak var activeFolderMenu: NSMenu?
     private lazy var popover: NSPopover = {
         let p = NSPopover()
         p.behavior = .transient
@@ -264,11 +265,34 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         let enabledSnippets = folder.snippets.filter(\.isEnabled)
         guard folder.isEnabled, !enabledSnippets.isEmpty else { return }
         targetApp = state.apps.lastExternalApp
-        let sub = NSMenu(title: folder.title)
-        sub.autoenablesItems = false
-        sub.addItem(sectionHeader(folder.title))
-        populateSnippets(sub, snippets: enabledSnippets, titleLimit: max(12, state.config.menuTitleLength))
-        sub.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+
+        let hadOpenMenu = activeFolderMenu != nil || popover.isShown
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        if let existing = activeFolderMenu {
+            existing.cancelTracking()
+            activeFolderMenu = nil
+        }
+
+        let show = { [weak self] in
+            guard let self else { return }
+            let sub = NSMenu(title: folder.title)
+            sub.autoenablesItems = false
+            sub.addItem(self.sectionHeader(folder.title))
+            self.populateSnippets(sub, snippets: enabledSnippets, titleLimit: max(12, self.state.config.menuTitleLength))
+            self.activeFolderMenu = sub
+            sub.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            if self.activeFolderMenu === sub {
+                self.activeFolderMenu = nil
+            }
+        }
+
+        if hadOpenMenu {
+            DispatchQueue.main.async(execute: show)
+        } else {
+            show()
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

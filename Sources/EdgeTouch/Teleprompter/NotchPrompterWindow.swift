@@ -38,7 +38,11 @@ final class NotchPrompterWindowController {
     }
 
     func updateFrame() {
-        guard let panel, let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
+        let builtIn = NSScreen.screens.first { s in
+            guard let num = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) != 0
+        }
+        guard let panel, let screen = builtIn ?? NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first else { return }
         let w = TeleprompterModel.shared.width
         let h = TeleprompterModel.shared.height
         let x = screen.frame.midX - (w / 2.0)
