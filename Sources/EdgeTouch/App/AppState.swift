@@ -407,7 +407,16 @@ private enum NativeOSDTrigger {
         let isUp = delta > 0
         let key: UInt32
         switch zone {
-        case .left:   key = isUp ? keyBrightnessUp : keyBrightnessDown
+        case .left:
+            guard let event = CGEvent(source: nil) else { return }
+            var displayID: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            guard CGGetDisplaysWithPoint(event.location, 1, &displayID, &count) == .success, count > 0 else { return }
+            let isBuiltIn = NSScreen.screens.first { s in
+                (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) == displayID } ?? false
+            }?.localizedName.localizedCaseInsensitiveContains("Built-in") ?? false
+            guard isBuiltIn else { return }
+            key = isUp ? keyBrightnessUp : keyBrightnessDown
         case .right:  key = isUp ? keySoundUp : keySoundDown
         case .top:    key = isUp ? keyIllumUp : keyIllumDown
         case .bottom: return

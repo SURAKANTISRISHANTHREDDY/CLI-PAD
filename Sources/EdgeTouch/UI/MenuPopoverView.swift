@@ -6,12 +6,14 @@ enum PopoverTab: Int, CaseIterable {
     case clipboard = 0
     case trackpad = 1
     case teleprompter = 2
+    case displays = 3
 
     var title: String {
         switch self {
         case .clipboard: return "SNIPPETS"
         case .trackpad: return "TOUCHPAD CONTROLS"
         case .teleprompter: return "TELEPROMPTER"
+        case .displays: return "DISPLAYS"
         }
     }
 
@@ -20,6 +22,7 @@ enum PopoverTab: Int, CaseIterable {
         case .clipboard: return "doc.text"
         case .trackpad: return "rectangle.on.rectangle"
         case .teleprompter: return "list.bullet.rectangle.portrait"
+        case .displays: return "sun.max"
         }
     }
 }
@@ -29,6 +32,8 @@ struct MenuPopoverView: View {
     @ObservedObject var teleprompter = TeleprompterModel.shared
     @State private var activeTab: PopoverTab = .clipboard
     @State private var slideDirection: Edge = .trailing
+    @AppStorage("displayBrightnessEnabled") private var displayBrightnessEnabled: Bool = true
+    @State private var externalLevels: [CGDirectDisplayID: Double] = BrightnessController.sharedExternalLevel
 
     let onOpenSettings: () -> Void
     let onEditSnippets: () -> Void
@@ -84,6 +89,8 @@ struct MenuPopoverView: View {
                         ))
                 case .teleprompter:
                     teleprompterContent
+                case .displays:
+                    displaysContent
                         .transition(.asymmetric(
                             insertion: .move(edge: slideDirection).combined(with: .opacity),
                             removal: .move(edge: slideDirection == .trailing ? .leading : .trailing).combined(with: .opacity)
@@ -289,6 +296,77 @@ struct MenuPopoverView: View {
     }
 
     // MARK: - Teleprompter Tab
+    private var displaysContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Enable Display Brightness", isOn: $displayBrightnessEnabled)
+                .toggleStyle(.checkbox)
+
+            Divider()
+
+            Text("Monitor Brightness")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            ForEach(NSScreen.screens, id: \.self) { screen in
+                if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                    let displayID = CGDirectDisplayID(num.uint32Value)
+                    let isBuiltIn = screen.localizedName.localizedCaseInsensitiveContains("Built-in")
+                    let title = isBuiltIn ? "Built-in Display" : screen.localizedName
+                    let currentValue = isBuiltIn
+                        ? (BrightnessController.getBuiltInBrightness(displayID: displayID) ?? state.levels[.left] ?? 0.5)
+                        : (externalLevels[displayID] ?? BrightnessController.sharedExternalLevel[displayID] ?? 1.0)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Image(systemName: isBuiltIn ? "laptopcomputer" : "display")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(title)
+                                .font(.caption)
+                            Spacer()
+                            Text("\(Int((currentValue * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: {
+                                    isBuiltIn
+                                        ? (BrightnessController.getBuiltInBrightness(displayID: displayID) ?? state.levels[.left] ?? 0.5)
+                                        : (externalLevels[displayID] ?? BrightnessController.sharedExternalLevel[displayID] ?? 1.0)
+                                },
+                                set: { newValue in
+                                    if isBuiltIn {
+                                        BrightnessController.setBuiltInBrightness(displayID: displayID, value: newValue)
+                                        state.levels[.left] = newValue
+                                    } else {
+                                        externalLevels[displayID] = newValue
+                                        BrightnessController.setExternalBrightness(displayID: displayID, value: newValue)
+                                    }
+                                }
+                            ),
+                            in: 0...1
+                        )
+                        .disabled(!displayBrightnessEnabled)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button("Display Settings…") {
+                onOpenSettings()
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .onAppear {
+            externalLevels = BrightnessController.sharedExternalLevel
+        }
+    }
+
     private var teleprompterContent: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Enable Teleprompter", isOn: $teleprompter.isVisible)

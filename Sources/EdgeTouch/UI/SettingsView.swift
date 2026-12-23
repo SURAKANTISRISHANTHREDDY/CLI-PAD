@@ -4,13 +4,14 @@ import ServiceManagement
 import EdgeTouchCore
 
 enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
-    case general, type, trackpad, teleprompter, about
+    case general, type, trackpad, displays, teleprompter, about
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: return "General"
         case .type: return "Snippets"
         case .trackpad: return "Trackpad"
+        case .displays: return "Displays"
         case .teleprompter: return "Teleprompter"
         case .about: return "About"
         }
@@ -20,6 +21,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .general: return "gearshape"
         case .type: return "doc.text"
         case .trackpad: return "rectangle.and.hand.point.up.left"
+        case .displays: return "sun.max"
         case .teleprompter: return "text.viewfinder"
         case .about: return "info.circle"
         }
@@ -62,7 +64,7 @@ struct SettingsView: View {
                 navigation.selectedTab = .teleprompter
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 260)
+            .navigationSplitViewColumnWidth(min: 185, ideal: 200, max: 230)
             .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
         } detail: {
             ScrollView {
@@ -78,7 +80,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 820, idealWidth: 900, minHeight: 600, idealHeight: 720)
+        .frame(minWidth: 720, idealWidth: 840, minHeight: 560, idealHeight: 680)
     }
 
     @ViewBuilder
@@ -87,6 +89,7 @@ struct SettingsView: View {
         case .general: GeneralSettingsTab(state: state, permissions: state.permissions)
         case .type: TypeSettingsTab(state: state)
         case .trackpad: TrackpadSettingsTab(state: state, permissions: state.permissions, engine: state.engine)
+        case .displays: DisplaySettingsTab(state: state)
         case .teleprompter: TeleprompterSettingsTab()
         case .about: AboutSettingsTab()
         }
@@ -306,6 +309,7 @@ private struct MenuSettingsTab: View {
 private struct TypeSettingsTab: View {
     @ObservedObject var state: AppState
     @StateObject private var managerModel = ClipboardManagerModel()
+    @State private var pendingSnippetID: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -313,38 +317,61 @@ private struct TypeSettingsTab: View {
                 .frame(minHeight: 340)
             Divider()
             ClipyRow(label: "Snippet shortcuts:") {
-                let snippets = state.snippetFolders
+                let allSnippets = state.snippetFolders
                     .sorted(by: { $0.order < $1.order })
                     .flatMap { folder in folder.snippets.map { (folder, $0) } }
-                if snippets.isEmpty {
-                    Text("No snippets yet.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(snippets, id: \.1.id) { folder, snippet in
-                        HStack(spacing: 8) {
-                            Text(snippet.title)
-                                .frame(width: 110, alignment: .leading)
-                                .lineLimit(1)
-                                .foregroundStyle(snippet.isEnabled && folder.isEnabled ? .primary : .secondary)
-                            ShortcutRecorder(spec: Binding(
-                                get: { snippet.customShortcut },
-                                set: {
-                                    var copy = snippet
-                                    copy.customShortcut = $0
-                                    state.save(copy, in: folder.id)
-                                }))
-                            if snippet.customShortcut != nil {
+                let assigned = allSnippets.filter { $0.1.customShortcut != nil || $0.1.id == pendingSnippetID }
+                let unassigned = allSnippets.filter { $0.1.customShortcut == nil && $0.1.id != pendingSnippetID }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    if assigned.isEmpty {
+                        Text("No snippet shortcuts assigned yet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(assigned, id: \.1.id) { folder, snippet in
+                            HStack(spacing: 8) {
+                                Text(snippet.title)
+                                    .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
+                                    .lineLimit(1)
+                                    .foregroundStyle(snippet.isEnabled && folder.isEnabled ? .primary : .secondary)
+                                ShortcutRecorder(spec: Binding(
+                                    get: { snippet.customShortcut },
+                                    set: {
+                                        var copy = snippet
+                                        copy.customShortcut = $0
+                                        state.save(copy, in: folder.id)
+                                        if $0 != nil {
+                                            pendingSnippetID = nil
+                                        }
+                                    }))
                                 Button("Clear") {
                                     var copy = snippet
                                     copy.customShortcut = nil
                                     state.save(copy, in: folder.id)
+                                    if pendingSnippetID == snippet.id {
+                                        pendingSnippetID = nil
+                                    }
                                 }
                                 .controlSize(.small)
+                                ShortcutStatusBadge(
+                                    status: snippet.customShortcut != nil
+                                        ? state.hotkeyStatuses["snippet:\(snippet.id.uuidString)"] : nil
+                                )
                             }
-                            ShortcutStatusBadge(
-                                status: snippet.customShortcut != nil
-                                    ? state.hotkeyStatuses["snippet:\(snippet.id.uuidString)"] : nil
-                            )
                         }
+                    }
+
+                    if !unassigned.isEmpty {
+                        Menu("Add Shortcut…") {
+                            ForEach(unassigned, id: \.1.id) { folder, snippet in
+                                Button("\(folder.title) — \(snippet.title)") {
+                                    pendingSnippetID = snippet.id
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                        .frame(maxWidth: 160, alignment: .leading)
                     }
                 }
             }
@@ -828,6 +855,65 @@ private struct TeleprompterSettingsTab: View {
                     Text("\(Int(model.scrollSpeed)) pt/s").monospacedDigit().frame(width: 56, alignment: .trailing)
                 }
             }
+        }
+    }
+}
+
+
+// MARK: Displays Tab
+
+private struct DisplaySettingsTab: View {
+    @ObservedObject var state: AppState
+    @State private var externalLevels: [CGDirectDisplayID: Double] = BrightnessController.sharedExternalLevel
+
+    var body: some View {
+        Form {
+            Section("Monitor Brightness") {
+                ForEach(NSScreen.screens, id: \.self) { screen in
+                    if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                        let id = CGDirectDisplayID(num.uint32Value)
+                        let isBuiltIn = screen.localizedName.localizedCaseInsensitiveContains("Built-in")
+                        let title = isBuiltIn ? "Built-in Display" : screen.localizedName
+
+                        HStack {
+                            Image(systemName: isBuiltIn ? "laptopcomputer" : "display")
+                                .frame(width: 20)
+                            Text(title)
+                            Spacer()
+                            Slider(
+                                value: Binding(
+                                    get: {
+                                        if isBuiltIn {
+                                            return BrightnessController.getBuiltInBrightness(displayID: id) ?? state.levels[.left] ?? 0.5
+                                        }
+                                        return externalLevels[id] ?? BrightnessController.sharedExternalLevel[id] ?? 1.0
+                                    },
+                                    set: { val in
+                                        if isBuiltIn {
+                                            BrightnessController.setBuiltInBrightness(displayID: id, value: val)
+                                            state.levels[.left] = val
+                                        } else {
+                                            externalLevels[id] = val
+                                            BrightnessController.setExternalBrightness(displayID: id, value: val)
+                                        }
+                                    }
+                                ),
+                                in: 0...1
+                            )
+                            .frame(width: 180)
+                            Text("\(Int(((isBuiltIn ? (BrightnessController.getBuiltInBrightness(displayID: id) ?? state.levels[.left] ?? 0.5) : (externalLevels[id] ?? 1.0)) * 100).rounded()))%")
+                                .monospacedDigit()
+                                .frame(width: 40, alignment: .trailing)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            state.refreshLevels()
+            externalLevels = BrightnessController.sharedExternalLevel
         }
     }
 }

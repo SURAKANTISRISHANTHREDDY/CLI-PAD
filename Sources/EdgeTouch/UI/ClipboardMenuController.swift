@@ -215,6 +215,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         case clipboard = 0
         case trackpad
         case teleprompter = 2
+        case displays = 3
     }
 
     private var activeTab: MenuTab = .clipboard
@@ -316,6 +317,8 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
             populateTrackpad(menu)
         case .teleprompter:
             populateTeleprompter(menu)
+        case .displays:
+            populateDisplays(menu)
         }
 
         // 3. Shared footer (Settings gear + Quit power button)
@@ -400,10 +403,14 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         let prompterImg = (NSImage(systemSymbolName: "list.bullet.rectangle.portrait", accessibilityDescription: "Teleprompter")?.withSymbolConfiguration(cfg)) ?? clipboardImg
         prompterImg.isTemplate = true
 
+        let displaysImg = (NSImage(systemSymbolName: "sun.max", accessibilityDescription: "Displays")?.withSymbolConfiguration(cfg)) ?? clipboardImg
+        displaysImg.isTemplate = true
+
         let tabs: [(tab: MenuTab, image: NSImage, tooltip: String)] = [
             (.clipboard, clipboardImg, "Clipboard & Snippets"),
             (.trackpad, trackpadImg, "Trackpad Controls"),
             (.teleprompter, prompterImg, "Teleprompter"),
+            (.displays, displaysImg, "Displays"),
         ]
 
         for entry in tabs {
@@ -508,6 +515,37 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
                     }
                 }
             }
+
+        menu.addItem(.separator())
+        menu.addItem(sectionHeader("Display Brightness"))
+
+        for screen in NSScreen.screens {
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+            let displayID = CGDirectDisplayID(num.uint32Value)
+            let isBuiltIn = screen.localizedName.localizedCaseInsensitiveContains("Built-in")
+            let title = isBuiltIn ? "Built-in Display" : screen.localizedName
+            let currentLevel: Double = {
+                if isBuiltIn {
+                    return state.levels[.left] ?? 0.5
+                }
+                return BrightnessController.sharedExternalLevel[displayID] ?? 1.0
+            }()
+            let item = NSMenuItem()
+            item.view = MenuSliderView(
+                title: title,
+                value: currentLevel,
+                range: 0...1,
+                enabled: true
+            ) { [weak self] newValue in
+                if isBuiltIn {
+                    BrightnessController.setBuiltInBrightness(displayID: displayID, value: newValue)
+                    self?.state.levels[.left] = newValue
+                } else {
+                    BrightnessController.setExternalBrightness(displayID: displayID, value: newValue)
+                }
+            }
+            menu.addItem(item)
+        }
 
         menu.addItem(.separator())
         menu.addItem(sectionHeader("Edge Width"))
@@ -684,6 +722,7 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
         case .clipboard: tabLabelText = "SNIPPETS"
         case .trackpad: tabLabelText = "TOUCHPAD CONTROLS"
         case .teleprompter: tabLabelText = "TELEPROMPTER"
+        case .displays: tabLabelText = "DISPLAYS"
         }
 
         let tabLabel = NSTextField(labelWithString: tabLabelText)
@@ -724,6 +763,71 @@ final class ClipboardMenuController: NSObject, NSMenuDelegate {
     }
 
     // MARK: Teleprompter Submenu
+
+
+    // MARK: Displays Tab
+
+    @MainActor private func populateDisplays(_ menu: NSMenu) {
+        let isEnabled = UserDefaults.standard.object(forKey: "displayBrightnessEnabled") as? Bool ?? true
+
+        let enableItem = NSMenuItem(
+            title: "Enable Display Brightness",
+            action: #selector(toggleDisplayBrightnessEnabled),
+            keyEquivalent: ""
+        )
+        enableItem.target = self
+        enableItem.state = isEnabled ? .on : .off
+        menu.addItem(enableItem)
+
+        menu.addItem(.separator())
+        menu.addItem(sectionHeader("Monitor Brightness"))
+
+        for screen in NSScreen.screens {
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+            let displayID = CGDirectDisplayID(num.uint32Value)
+            let isBuiltIn = screen.localizedName.localizedCaseInsensitiveContains("Built-in")
+            let title = isBuiltIn ? "Built-in Display" : screen.localizedName
+            let currentLevel: Double = isBuiltIn
+                ? (BrightnessController.getBuiltInBrightness(displayID: displayID) ?? state.levels[.left] ?? 0.5)
+                : (BrightnessController.sharedExternalLevel[displayID] ?? 1.0)
+
+            let item = NSMenuItem()
+            item.view = MenuSliderView(
+                title: title,
+                value: currentLevel,
+                range: 0...1,
+                enabled: isEnabled
+            ) { [weak self] newValue in
+                if isBuiltIn {
+                    BrightnessController.setBuiltInBrightness(displayID: displayID, value: newValue)
+                    self?.state.levels[.left] = newValue
+                } else {
+                    BrightnessController.setExternalBrightness(displayID: displayID, value: newValue)
+                }
+            }
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: "Display Settings…",
+            action: #selector(openDisplaySettings),
+            keyEquivalent: ""
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+    }
+
+    @MainActor @objc private func toggleDisplayBrightnessEnabled() {
+        let current = UserDefaults.standard.object(forKey: "displayBrightnessEnabled") as? Bool ?? true
+        UserDefaults.standard.set(!current, forKey: "displayBrightnessEnabled")
+        rebuildMenu(menu)
+    }
+
+    @objc private func openDisplaySettings() {
+        openTrackpadSettings()
+    }
 
     @MainActor private func populateTeleprompter(_ menu: NSMenu) {
         let model = TeleprompterModel.shared
