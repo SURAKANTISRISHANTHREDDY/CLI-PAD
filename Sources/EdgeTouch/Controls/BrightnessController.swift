@@ -80,7 +80,9 @@ final class BrightnessController: SystemControl {
     }
 
     private func isBuiltIn(_ screen: NSScreen) -> Bool {
-        screen.localizedName.localizedCaseInsensitiveContains("Built-in")
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return false }
+        return CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) != 0
     }
 
     var isAvailable: Bool { true }
@@ -104,7 +106,8 @@ final class BrightnessController: SystemControl {
         guard let id = lockedOrCurrentDisplay(), let target = screen(for: id) else { return }
 
         if isBuiltIn(target) {
-            // Native media keys in AppState.swift handle both brightness and the native macOS HUD
+            // Built-in panel: set it directly. The system HUD is shown by AppState via SystemOSD.
+            _ = dsSetter?(id, Float(clamped))
             return
         }
 
@@ -125,7 +128,6 @@ final class BrightnessController: SystemControl {
                 window.orderOut(nil)
             }
         }
-        showHUD(for: id, screen: target, value: clamped)
     }
 
     private func dimmerWindow(for id: CGDirectDisplayID, screen: NSScreen) -> NSWindow {
