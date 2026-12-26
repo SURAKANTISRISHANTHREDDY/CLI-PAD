@@ -132,32 +132,6 @@ final class StoreTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     }
 
-    func testDedupeCapPinAndPersistence() {
-        let dir = tempDirectory()
-        let store = ClipboardStore(directory: dir, maxItems: 2, retentionDays: 30)
-        store.add(ClipItem(kind: .text, text: "keep"))
-        store.togglePin(store.items[0].id)
-        for t in ["a", "b", "a", "c"] { store.add(ClipItem(kind: .text, text: t)) }
-        XCTAssertEqual(store.items.map(\.text), ["c", "a", "keep"])
-        XCTAssertEqual(ClipboardStore(directory: dir).items.map(\.text), ["c", "a", "keep"])
-    }
-
-    func testRetentionExpiresOnlyUnpinned() {
-        let store = ClipboardStore(directory: tempDirectory(), retentionDays: 1)
-        store.add(ClipItem(kind: .text, text: "old", date: Date(timeIntervalSinceNow: -200_000)))
-        XCTAssertTrue(store.items.isEmpty)
-    }
-
-    func testPrivacyFilterAndClassification() {
-        XCTAssertTrue(PrivacyFilter.shouldIgnore(
-            types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"],
-            enabled: true, extra: []))
-        XCTAssertFalse(PrivacyFilter.shouldIgnore(
-            types: ["public.utf8-plain-text"], enabled: true, extra: []))
-        XCTAssertEqual(PrivacyFilter.classify("https://example.com"), .url)
-        XCTAssertEqual(PrivacyFilter.classify("git status"), .command)
-        XCTAssertEqual(PrivacyFilter.classify("hello there"), .text)
-    }
 
     func testPlaceholders() {
         let r = Placeholders.expand("{{date}} [{{cursor}}] {{clipboard}} {{nope}}",

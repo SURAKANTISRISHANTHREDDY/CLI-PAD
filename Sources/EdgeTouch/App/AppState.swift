@@ -95,8 +95,47 @@ final class AppState: ObservableObject {
 
     private var lastHapticBucket: [EdgeZone: Int] = [:]
 
+    // MARK: Native media-key path (macOS draws its own HUD)
+
+    private var keyAccumulators: [EdgeZone: Double] = [:]
+    private static let keyStep = 1.0 / 16.0
+
+    private func usesNativeKeys(_ t: EdgeZone) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        switch t {
+        case .right: return true
+        case .top: return controls[.top]?.isAvailable == true
+        case .left: return SystemOSD.isBuiltInUnderCursor()
+        case .bottom: return false
+        }
+    }
+
+    private func adjustWithNativeKeys(_ t: EdgeZone, delta: Double) {
+        var acc = (keyAccumulators[t] ?? 0) + delta
+        var steps = Int(acc / Self.keyStep)
+        if steps == 0 { keyAccumulators[t] = acc; return }
+        steps = max(-4, min(4, steps))
+        acc -= Double(steps) * Self.keyStep
+        keyAccumulators[t] = max(-0.25, min(0.25, acc))
+        let up = steps > 0
+        let key: NativeMediaKeys.Key
+        switch t {
+        case .right: key = up ? .soundUp : .soundDown
+        case .left: key = up ? .brightnessUp : .brightnessDown
+        case .top: key = up ? .illuminationUp : .illuminationDown
+        case .bottom: return
+        }
+        for _ in 0..<abs(steps) { NativeMediaKeys.tap(key) }
+        levels[t] = min(max((levels[t] ?? 0) + Double(steps) * Self.keyStep, 0), 1)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            if let l = self?.controls[t]?.level { self?.levels[t] = l }
+        }
+    }
+
     private func adjust(_ zone: EdgeZone, by delta: Double) {
         let t: EdgeZone = zone == .bottom ? (config.bottomTarget == .bottom ? .right : config.bottomTarget) : zone
+        if config.showHUD, usesNativeKeys(t) { adjustWithNativeKeys(t, delta: delta); return }
         guard let control = controls[t], let current = control.level else { return }
         let base = levels[t].flatMap { abs($0 - current) < 0.07 ? $0 : nil } ?? current
         setLevel(t, base + delta)
@@ -106,7 +145,9 @@ final class AppState: ObservableObject {
             lastHapticBucket[t] = bucket
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        if config.showHUD { NativeOSDTrigger.postThrottled(zone: t, delta: delta) }
+        if config.showHUD {
+            SystemOSD.show(zone: t, level: levels[t] ?? newVal)
+        }
     }
 
     private func handleCornerDoubleTap(_ corner: CornerZone) {
@@ -144,7 +185,7 @@ final class AppState: ObservableObject {
             if let cur = controls[.right]?.level {
                 let next = cur > 0.01 ? 0.0 : 0.5
                 setLevel(.right, next)
-                if config.showHUD { NativeOSDTrigger.post(zone: .right, delta: next - (levels[.right] ?? 0)) }
+                if config.showHUD { SystemOSD.show(zone: .right, level: next) }
             }
         case .sleepDisplay:
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["displaysleepnow"]; try? p.run()
@@ -375,70 +416,5 @@ final class AppState: ObservableObject {
         }
         hotkeyProblems = problems
         hotkeyStatuses = statuses
-    }
-}
-
-private enum NativeOSDTrigger {
-    private static let nxSysDefined: UInt32 = 14
-    private static let keySoundUp: UInt32 = 0
-    private static let keySoundDown: UInt32 = 1
-    private static let keyBrightnessUp: UInt32 = 2
-    private static let keyBrightnessDown: UInt32 = 3
-    private static let keyIllumUp: UInt32 = 21
-    private static let keyIllumDown: UInt32 = 22
-
-    private static var accumulators: [EdgeZone: Double] = [:]
-    private static let stepSize: Double = 1.0 / 16.0
-
-    static func postThrottled(zone: EdgeZone, delta: Double) {
-        guard zone != .bottom, abs(delta) > 0.0001 else { return }
-        let total = (accumulators[zone] ?? 0) + delta
-        if abs(total) < stepSize {
-            accumulators[zone] = total
-            return
-        }
-        let isUp = total > 0
-        accumulators[zone] = total.truncatingRemainder(dividingBy: stepSize)
-        post(zone: zone, delta: isUp ? stepSize : -stepSize)
-    }
-
-    static func post(zone: EdgeZone, delta: Double) {
-        guard abs(delta) > 0.0001 else { return }
-        let isUp = delta > 0
-        let key: UInt32
-        switch zone {
-        case .left:
-            guard let event = CGEvent(source: nil) else { return }
-            var displayID: CGDirectDisplayID = 0
-            var count: UInt32 = 0
-            guard CGGetDisplaysWithPoint(event.location, 1, &displayID, &count) == .success, count > 0 else { return }
-            let isBuiltIn = NSScreen.screens.first { s in
-                (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) == displayID } ?? false
-            }?.localizedName.localizedCaseInsensitiveContains("Built-in") ?? false
-            guard isBuiltIn else { return }
-            key = isUp ? keyBrightnessUp : keyBrightnessDown
-        case .right:  key = isUp ? keySoundUp : keySoundDown
-        case .top:    key = isUp ? keyIllumUp : keyIllumDown
-        case .bottom: return
-        }
-        sendMediaKey(key, down: true)
-        sendMediaKey(key, down: false)
-    }
-
-    private static func sendMediaKey(_ key: UInt32, down: Bool) {
-        let flags: NSEvent.ModifierFlags = down ? .init(rawValue: 0xa00) : .init(rawValue: 0xb00)
-        let data1 = Int((key << 16) | (down ? 0xa00 : 0xb00))
-        guard let event = NSEvent.otherEvent(
-            with: .systemDefined,
-            location: .zero,
-            modifierFlags: flags,
-            timestamp: 0,
-            windowNumber: 0,
-            context: nil,
-            subtype: 8,
-            data1: data1,
-            data2: -1
-        ), let cgEvent = event.cgEvent else { return }
-        cgEvent.post(tap: .cghidEventTap)
     }
 }
